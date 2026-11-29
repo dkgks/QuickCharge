@@ -6,7 +6,7 @@
 
 ## 核心特性
 
-- **壳温伪装与动态曲线**：支持 `charge`（默认，基准 `30℃` + 亮屏补偿，可调 `20–33℃`）、`static`、`off` 三种模式。
+- **壳温伪装与三路回读验证**：支持 `charge`（默认，基准 `30℃`，可调 `20–33℃`）、`static`、`off` 三种模式；自动探测 `/proc/shell-temp` 格式（`idx` / `name` / `plain`），写入后回读壳温三路传感器确认生效，并输出 `cool_down` 降档归因。
 - **物理高温断开兜底（Fork 新增）**：可选 `hot_cutoff`（`off` 或 `42–55℃`），达到阈值后主动恢复真实温控，降温 `3℃` 滞回后自动重接。
 - **快充路径解锁与核温伪装**：支持开启核温（`core` / `noncore` `20–100℃`）、电池温度伪装（`batt` `20–45℃`）及快充电流限制解除（`unlock`）。
 - **高刷刷新率锁定**：支持全局锁定 `90–185Hz`（`soft` / `hard` 模式）与后台掉刷守护（`hzguard`）。
@@ -15,7 +15,7 @@
 
 ## 快速上手
 
-1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.17.zip`。
+1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.18.zip`。
 2. 在 Magisk / KernelSU / APatch 中刷入模块并重启。
 3. 通过模块 **WebUI** 或终端执行控制脚本即可调整参数。
 

@@ -15,7 +15,7 @@
 
 ## 快速上手
 
-1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.21.zip`。
+1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.22.zip`。
 2. 在 Magisk / KernelSU / APatch 中刷入模块并重启。
 3. 通过模块 **WebUI** 或终端执行控制脚本即可调整参数。
 
@@ -43,7 +43,7 @@ sh action.sh batt 32              # 设置电池伪装温度 (20-45 或 off)
 sh action.sh core 55              # 设置核心温控伪装 (20-100 或 off)
 sh action.sh noncore 55           # 设置非核心温控伪装 (20-100 或 off)
 sh action.sh unlock on            # 开启快充电流解锁 (on / off)
-sh action.sh vote on              # 协议投票接管 UFCS/PPS (on / always / off)
+sh action.sh ufcs on              # UFCS/PPS 自动提流 (on / off / mv N / t N)
 
 # 刷新率与显示策略
 sh action.sh hz 120 soft          # 锁定刷新率 (90-185 [soft|hard] 或 off)
@@ -64,5 +64,5 @@ sh action.sh reset                # 重置全部配置为默认值
 
 ## 分支与构建
 
-- 本分支包含基于 GitHub Actions 的单元测试（`chg-unit`、`cool-unit`、`mount-unit`、`zone-rank`、`state-unit`）与自动打包 Release 流程。
+- 本分支包含基于 GitHub Actions 的单元测试（`chg-unit`、`cool-unit`、`mount-unit`、`zone-rank`、`ufcs-unit`）与自动打包 Release 流程。
 - 上游致谢：[XiaohaoQvQ/QuickCharge](https://github.com/XiaohaoQvQ/QuickCharge)

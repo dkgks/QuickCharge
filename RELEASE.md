@@ -1,20 +1,25 @@
-# Quick Charge v3.1.22 (Shell)
+# Quick Charge v3.1.23 (Shell)
 
-合入上游 `XiaohaoQvQ/QuickCharge` 重写版 `v3.2.6`（`lib/feat/ufcs.sh` 公有快充自动提流引擎 + MMS 优先协议识别 + 2 秒切片闭环）与 `v3.2.7`（GPLv3 协议合规清理），采用方案 A（默认开启并保留 WebUI 开关与 2S 双电芯/回读回滚增强），保持单文件 `lib/qc.sh` 与本分支全套特性（`versionCode: 3012201`）。
+合入上游 `XiaohaoQvQ/QuickCharge` `v3.2.8` / `v3.2.9` 关键改进并对 UFCS/PPS 自动提流引擎进行全面稳定性与安全加固，继续保留方案 A（默认开启 `ufcs_auto=1` + WebUI 一键开关）、单文件 `lib/qc.sh` 与全套 Fork 特性（`versionCode: 3012301`）。
 
 ## 主要变更
 
-- **全新 `ufcs` 自动提流引擎（默认开启，方案 A 保留 WebUI 开关）**：
-  - **MMS 在线位优先识别**：`sd_proto_resolve()` 优先扫描 `/sys/class/oplus_mms/{ufcs,pps,vooc,pd}` 的 `item_id=0 && data=1`，仅单协议在线时采信（多协议同时在线判 `unknown` 防止误写），全离线回退旧逻辑，并在守护/JSON 采样时执行 `sd_proto_forget` 每拍清缓存。
-  - **硬件与单位兼容性大幅提升**：`sd_uf_locate()` 支持模糊扫描 `/proc/oplus-votable` 节点目录；`sd_uf_read()` / `sd_uf_put()` 自动识别 `µA`（`>20000`）与 `mA` 并按原单位写回；接管沿用当前票值（下限 `1200mA`）而非跌回固定初值。
-  - **2 秒切片比例控制**：主循环 `_sd_pause` 按 2 秒切片运行 `sd_uf_tick`，其余温控仍保持 `tick=15s`；死区 `±80mV`，步长 `(target - mv) / 2` 限幅 `[-800, +400]`、总量程 `1000–6000mA`；接管期间 `sd_scr_tick` 自动让位；CLI 更新为 `sh action.sh ufcs on|off|mv <4000-4600>|t <36-60>`（熔断温度默认 `42℃`，冷却 5 分钟）。
-  - **方案 A 交互与安全增强**：WebUI「核心参数」卡片展示实时提流状态（`XmA` / `待接管` / `已停用` / `不适用`）并提供一键开关；保留 2S 双电芯电压折半（`6000–10000mV -> ÷2`）、`force_val`/`force_active` 写入回读校验与失败自动回滚、以及 `hot_cutoff` 联动交还。
-- **GPLv3 许可合规清理（同步 `v3.2.7`）**：
-  - 移除各脚本、WebUI 页脚、`module.prop` 与 `src/qcmon.c` 中的非 GPLv3 附加限制声明，统一回归纯 GPLv3 开源规范。
-- **测试覆盖**：新增 [tests/ufcs-unit.sh](tests/ufcs-unit.sh)（替代旧 `vote-unit.sh`），覆盖 MMS 单/多线识别、缓存失效、比例控制律、µA 单位、2S 折半、模糊节点扫描、回读回滚、亮屏让位与 WebUI/CLI 接线断言并接入 CI。
+- **UFCS / PPS 节点定位与单位锁定加固**：
+  - **节点白名单与危险节点排除**：`sd_uf_locate()` 保留精确路径优先，模糊匹配仅允许同时命中协议名（`ufcs`/`pps`）与电流关键字（`curr`/`ibat`/`icl`/`fcc`）的目录，显式排除 `disable`/`vol`/`vbus`/`exit`/`temp`（如 `UFCS_DISABLE`）。
+  - **µA/mA 单位锁定与三段式租约**：`ufcs.lease` 升级为 `<proto> <orig> <unit>`；读取 `0` 等低值时保持已锁定单位不再误将 `ua` 退回 `ma`，回滚与恢复严格按原单位写回，且仅在 `force_active` 存在时才执行写 `0`。
+  - **安全接管与软退避（`run/ufcs.soft`）**：移除 `1200mA` 猜测兜底；接管前强制电池电压与真实温度可读（读不到温度按安全侧 fail-closed 退出/交还）；若 `force_val` 不可读或超出 `[800, 12000]mA` 区间，仅写入 120 秒软退避 `run/ufcs.soft`（拔线或 `action.sh ufcs on` 立即清除），不再误触发永久 `ufcs.hold`。
+  - **回读校验与重启时间回绕修复**：写入 `force_val` 后强制校验回读值落入 `[90%, 110%]` 区间，失败自动按原单位回滚并转入 `ufcs.hold` + 冷却；修复 `sd_uf_cool_ok()` / `sd_uf_soft_ok()` 在设备重启后 `now < t` 导致冷却/退避卡死的问题，启动自检时自动清理残留标记。
+- **接管期闭环控制与协议防误判**：
+  - **2S 折半下界与租约协议一致性**：2S 串联电池电压折半下界调整为 `5200–10000mV`（支持低电量双电芯）；租约期间检测协议变更（含 `ufcs <-> pps` 切换）立即安全交还。
+  - **3 拍防抖与恒流区护航**：`force_active` 掉线改为连续 3 拍防抖（前 2 拍仅重拉 `force_active=1`，连续 3 拍被系统收回才交还并冷却）；恒流区（`mv < target - 80`）仅在控制步长不变且节点值被系统压低时补写（最多 3 次，防内核硬限幅下空转重写）。
+  - **安全 votable 协议兜底**：在 MMS / `tech` / `voocchg_ing`（同步多路径）与显式协议字符串之后，仅在 `val > 0` 或（非自持租约且 `force_active=1 && force_val > 0`）时通过 votable 识别 `ufcs`/`pps`，杜绝 PD/VOOC 下残留 `force_val` 误判。
+- **调度、CLI 与 WebUI 优化**：
+  - `service.sh` 消除 `_sd_pause` 边界重复 tick，持租期间同步将主休眠上限收敛至 `10s`，启动清理一并移除旧 `ufcs.cool` / `ufcs.soft`。
+  - `action.sh json` 新增 `uf_hold` / `uf_soft` / `uf_cool` 状态位，CLI 与 WebUI 清晰区分 `节点不可写`、`冷却中`、`退避重试` 与 `已停用`。
+- **测试覆盖**：扩展 `tests/ufcs-unit.sh`，覆盖三段租约、`force_val=0` 软退避、重启时间回绕、µA 零值防覆盖与恒流护航、`UFCS_DISABLE` 排除、3 拍防抖、`ufcs <-> pps` 切换交还、2S `5500mV` 折半、读温失败安全交还及安全 votable 协议判定。
 
 ## 发布产物
 
-- `QuickCharge-v3.1.22.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v3.1.23.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明

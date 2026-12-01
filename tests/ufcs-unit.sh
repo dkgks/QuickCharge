@@ -112,6 +112,11 @@ chk "拔线清除 ufcs.soft" "$(run 'SD_UPTIME=1000 sd_uf_tick
         SD_UPTIME=1010 sd_uf_tick
         test -f "$SD_RUN/ufcs.soft" && echo kept || echo cleared')" "cleared"
 setup; mms_on ufcs
+chk "cool 冷却期内阻断、300s 后恢复" "$(run 'SD_UPTIME=2000 sd_uf_cool
+        SD_UPTIME=2100 sd_uf_tick; a1=$(cat "$SD_VOTABLE/UFCS_CURR/force_active")
+        SD_UPTIME=2300 sd_uf_tick; a2=$(cat "$SD_VOTABLE/UFCS_CURR/force_active")
+        printf "%s:%s" "$a1" "$a2"')" "0:1"
+setup; mms_on ufcs
 chk "跨重启 uptime 回绕自动清 soft 与 cool" "$(run 'mkdir -p "$SD_RUN"
         printf "50000\n" >"$SD_RUN/ufcs.soft"
         printf "50000\n" >"$SD_RUN/ufcs.cool"

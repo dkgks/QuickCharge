@@ -4088,12 +4088,12 @@ sd_uf_next() {
     return 0
 }
 
-sd_uf_cool() { qc_up >"$SD_UF_COOL" 2>/dev/null; }
+sd_uf_cool() { printf '%s\n' "$(qc_up)" >"$SD_UF_COOL" 2>/dev/null; }
 
 sd_uf_cool_ok() {
     local t="" now
     [ -f "$SD_UF_COOL" ] || return 0
-    read -r t 2>/dev/null <"$SD_UF_COOL" || t=""
+    read -r t 2>/dev/null <"$SD_UF_COOL"
     t=${t%"$SD_CR"}
     case "$t" in ''|*[!0-9]*) rm -f "$SD_UF_COOL" 2>/dev/null; return 0 ;; esac
     _sd_uptime
@@ -4107,12 +4107,12 @@ sd_uf_cool_ok() {
 }
 
 # 握手慢的机型票值可能暂为 0 或过小：只退避 2 分钟再试，不写死 hold。
-sd_uf_soft() { qc_up >"$SD_UF_SOFT" 2>/dev/null; }
+sd_uf_soft() { printf '%s\n' "$(qc_up)" >"$SD_UF_SOFT" 2>/dev/null; }
 
 sd_uf_soft_ok() {
     local t="" now
     [ -f "$SD_UF_SOFT" ] || return 0
-    read -r t 2>/dev/null <"$SD_UF_SOFT" || t=""
+    read -r t 2>/dev/null <"$SD_UF_SOFT"
     t=${t%"$SD_CR"}
     case "$t" in ''|*[!0-9]*) rm -f "$SD_UF_SOFT" 2>/dev/null; return 0 ;; esac
     _sd_uptime

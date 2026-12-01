@@ -78,6 +78,11 @@ typedef struct {
     char hz_prev_mcfr[16];
     char cells_mode[8];
     int hot_cutoff;      /* 0=off, 42-55 */
+    char vote_mode[16];  /* off/screen/always */
+    int vote_mv;         /* 3800-4560 */
+    int vote_init;       /* 500-10000 */
+    int vote_max;        /* 0=proto default, 0-13500 */
+    int vote_step;       /* 50-1000 */
 } conf_t;
 
 static conf_t g_c;
@@ -99,11 +104,15 @@ static char g_zone_pref[64] = "thermal_zone";
 static char g_bl[MAXPATH];
 static char g_fb[MAXPATH];
 static char g_oplus[MAXPATH];
+static char g_oplus_usb[MAXPATH];
+static char g_votable[MAXPATH];
+static char g_oplus_mms[MAXPATH];
 static char g_shellproc[MAXPATH];
 
 /* 运行时状态文件，命名与 shell 版一致 */
-static char g_scr_orig[320], g_scr_way[320], g_scr_fail[320], g_fcc_norm[320], g_fcc_node[320];
+static char g_scr_orig[320], g_scr_way[320], g_scr_fail[320], g_scr_bad[320], g_fcc_norm[320], g_fcc_node[320];
 static char g_unlock_orig[320];
+static char g_vote_lease[320], g_vote_hold[320], g_vote_cool[320];
 static char g_spoof_flag[320];
 static char g_sensor[320];
 static char g_hb[320];
@@ -142,6 +151,8 @@ static int g_spoof_force = 0;
 /* 电池伪装 */
 static int g_batt_sp_on = 0;
 static int g_batt_sp_last = 0;
+static int g_charge_batt_sp = 0;
+static int g_charge_batt_hot = 0;
 
 /* 亮屏快充 */
 static int g_scr_on = 0;
@@ -317,11 +328,16 @@ static void conf_defaults(void)
     snprintf(g_c.temp_mode, sizeof g_c.temp_mode, "off");
     snprintf(g_c.hz, sizeof g_c.hz, "off");
     snprintf(g_c.cells_mode, sizeof g_c.cells_mode, "auto");
+    snprintf(g_c.vote_mode, sizeof g_c.vote_mode, "off");
     g_c.shell_temp = 30;   /* 与 shell 侧 sd_shell_target 的缺省一致 */
     g_c.tick = 15;
     g_c.chg_unlock = 0;
     /* 默认事件级：0 只留 E，日志面板会空得没法排查 */
     g_c.log_level = 1;
+    g_c.vote_mv = 4400;
+    g_c.vote_init = 1500;
+    g_c.vote_max = 0;
+    g_c.vote_step = 200;
 }
 
 static int parse_i(const char *v, int def)
@@ -365,6 +381,11 @@ static void conf_load(void)
         else if (!strcmp(k, "hz_prev_mcfr")) snprintf(g_c.hz_prev_mcfr, sizeof g_c.hz_prev_mcfr, "%s", v);
         else if (!strcmp(k, "cells_mode")) snprintf(g_c.cells_mode, sizeof g_c.cells_mode, "%s", v);
         else if (!strcmp(k, "hot_cutoff")) g_c.hot_cutoff = parse_i(v, 0);
+        else if (!strcmp(k, "vote_mode")) snprintf(g_c.vote_mode, sizeof g_c.vote_mode, "%s", v);
+        else if (!strcmp(k, "vote_mv")) g_c.vote_mv = parse_i(v, 4400);
+        else if (!strcmp(k, "vote_init")) g_c.vote_init = parse_i(v, 1500);
+        else if (!strcmp(k, "vote_max")) g_c.vote_max = parse_i(v, 0);
+        else if (!strcmp(k, "vote_step")) g_c.vote_step = parse_i(v, 200);
     }
     fclose(f);
 
@@ -373,6 +394,11 @@ static void conf_load(void)
     if (g_c.shell_temp < 20 || g_c.shell_temp > 33) g_c.shell_temp = 30;
     if (g_c.log_level < 0 || g_c.log_level > 4) g_c.log_level = 1;
     if (g_c.hot_cutoff && (g_c.hot_cutoff < 42 || g_c.hot_cutoff > 55)) g_c.hot_cutoff = 0;
+    if (g_c.vote_mv < 3800 || g_c.vote_mv > 4560) g_c.vote_mv = 4400;
+    if (g_c.vote_init < 500 || g_c.vote_init > 10000) g_c.vote_init = 1500;
+    if (g_c.vote_max < 0 || g_c.vote_max > 13500) g_c.vote_max = 0;
+    if (g_c.vote_step < 50 || g_c.vote_step > 1000) g_c.vote_step = 200;
+    if (!g_c.vote_mode[0]) snprintf(g_c.vote_mode, sizeof g_c.vote_mode, "off");
     if (g_c.temp_mode[0] == 0) snprintf(g_c.temp_mode, sizeof g_c.temp_mode, "off");
     /* dyn 是旧键值，等价 static */
     if (!strcmp(g_c.temp_mode, "dyn")) snprintf(g_c.temp_mode, sizeof g_c.temp_mode, "static");
@@ -726,7 +752,7 @@ static int pick_sentinel(int *zi, int *cls_out)
 
 static int batt_spoof_on(void)
 {
-    return g_c.batt_spoof >= 20 && g_c.batt_spoof <= 45;
+    return g_batt_sp_on || (g_c.batt_spoof >= 20 && g_c.batt_spoof <= 45);
 }
 
 /* 哨兵温度：电池伪装开着时必须读电量计，否则读到的就是自己写进去的假值 */
@@ -1265,9 +1291,8 @@ static void shell_emul(int celsius)
 
 /* ------------------------------------------------------------------ 电流墙 */
 
-/* 候选表：基础 8 个 + MTK 5 个 = 13。12 会静默截掉最后一个（mtk-battery），
- * 而 shell 侧是 10+5=15 —— 两边数量对不上时，日志没法互相印证。 */
-#define MAXCURR 16
+/* 候选表：基础 17 个（含 ColorOS bcc/normal_current_now）+ MTK 5 个 = 22。 */
+#define MAXCURR 32
 static char g_curr_nodes[MAXCURR][MAXPATH];
 static int g_curr_n = 0;
 static int g_curr_ex = -1;      /* 上一次数到的存在个数，-1 = 还没数过 */
@@ -1328,12 +1353,15 @@ static void curr_prepare(void)
         "battery/constant_charge_current_max",
         "battery/constant_charge_current",
         "battery/current_max",
+        "battery/bcc_current",
+        "battery/bcc_max",
+        "battery/charge_control_limit",
         "main/constant_charge_current_max",
         "bms/current_max",
         "usb/current_max",
         NULL
     };
-    for (int i = 0; base[i] && g_curr_n < MAXCURR - 7; i++)
+    for (int i = 0; base[i] && g_curr_n < MAXCURR - 12; i++)
         snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s/%s", g_ps, base[i]);
     {
         char p[MAXPATH];
@@ -1341,12 +1369,19 @@ static void curr_prepare(void)
         snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
         snprintf(p, sizeof p, "%s/current_max", g_oplus);
         snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
-        /* 与 shell 的候选表同序：oplus_chg 走 class 链接与 virtual 实名两条路径，
-         * 少这两条时 C 侧永远比 shell 少 2 个候选，两份日志的 x/y 对不上。 */
+        snprintf(p, sizeof p, "%s/bcc_current", g_oplus);
+        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
+        snprintf(p, sizeof p, "%s/bcc_max", g_oplus);
+        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
+        snprintf(p, sizeof p, "%s/normal_current_now", g_oplus);
+        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
+        /* 与 shell 的候选表同序：oplus_chg 走 class 链接与 virtual 实名两条路径 */
         snprintf(g_curr_nodes[g_curr_n++], MAXPATH,
                  "/sys/devices/virtual/oplus_chg/battery/chg_current_max");
         snprintf(g_curr_nodes[g_curr_n++], MAXPATH,
                  "/sys/devices/virtual/oplus_chg/battery/current_max");
+        snprintf(g_curr_nodes[g_curr_n++], MAXPATH,
+                 "/sys/devices/virtual/oplus_chg/battery/bcc_current");
     }
     snprintf(g_curr_plat, sizeof g_curr_plat, "%s", g_plat);
     if (!strcmp(g_plat, "mtk")) {
@@ -1373,7 +1408,46 @@ static int curr_existing(void)
     return n;
 }
 
+static void curr_report(char *out, size_t n)
+{
+    size_t o = 0, sl = strlen(g_sys);
+    out[0] = 0;
+    for (int i = 0; i < g_curr_n && o + 64 < n; i++) {
+        if (access(g_curr_nodes[i], F_OK) != 0) continue;
+        const char *pp = g_curr_nodes[i];
+        if (sl && !strncmp(pp, g_sys, sl)) pp += sl;
+        char val[24] = "?";
+        read_line(g_curr_nodes[i], val, sizeof val);
+        val[strcspn(val, "\r\n")] = 0;
+        int w = snprintf(out + o, n - o, "%s%s=%s", o ? " " : "", pp, val[0] ? val : "?");
+        if (w < 0 || (size_t)w >= n - o) break;
+        o += (size_t)w;
+    }
+    if (!o) snprintf(out, n, "无命中");
+}
+
 /* ------------------------------------------------------------------ 亮屏快充 */
+
+static int scr_node_bad(const char *path)
+{
+    FILE *f = fopen(g_scr_bad, "r");
+    if (!f) return 0;
+    char line[MAXPATH + 16];
+    int found = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] && !strcmp(line, path)) { found = 1; break; }
+    }
+    fclose(f);
+    return found;
+}
+
+static void scr_mark_bad(const char *path)
+{
+    if (scr_node_bad(path)) return;
+    FILE *f = fopen(g_scr_bad, "a");
+    if (f) { fprintf(f, "%s\n", path); fclose(f); }
+}
 
 static int scr_node(char *out, size_t n)
 {
@@ -1400,29 +1474,27 @@ static int scr_is_input(const char *p)
            strstr(p, "input_current_limit");
 }
 
-/* 优先级：电池侧 FCC → 电池侧 current_max → 欧加 chg_current_max。
- * chg_current_max 才是欧加真正的充电电流上限；漏掉它会一路落到 usb/current_max
- * （充电器能力值，常见固定 2A），把 2A 当目标反而压功率。
- * 3.0.3 及更早把 usb/current_max 当兜底，实测 OPPO Find X8 60W→37W、
- * 一加 12 停 33W，3.0.4 在 shell 侧删掉了这个候选；C 版这里必须一致。 */
+/* 优先级：电池侧 FCC → 电池侧 current_max → 欧加 chg_current_max →
+ * ColorOS bcc_current / bcc_max / normal_current_now → charge_control_limit。 */
 static int scr_fcc_node(char *out, size_t n)
 {
     curr_prepare();
     const char *pref[] = { "constant_charge_current_max", "battery/current_max",
-                           "chg_current_max", NULL };
+                           "chg_current_max", "bcc_current", "bcc_max",
+                           "normal_current_now", "charge_control_limit", NULL };
     for (int p = 0; pref[p]; p++) {
         for (int i = 0; i < g_curr_n; i++) {
             if (!strstr(g_curr_nodes[i], pref[p])) continue;
             if (scr_is_input(g_curr_nodes[i])) continue;
+            if (scr_node_bad(g_curr_nodes[i])) continue;
             if (access(g_curr_nodes[i], F_OK) == 0) { snprintf(out, n, "%s", g_curr_nodes[i]); return 0; }
         }
     }
     for (int i = 0; i < g_curr_n; i++) {
         const char *q = g_curr_nodes[i];
-        if (scr_is_input(q)) continue;
+        if (scr_is_input(q) || scr_node_bad(q)) continue;
         size_t l = strlen(q);
-        /* 长度要按整段后缀算："/current_max" 是 12 字节，"/constant_charge_current" 是 24，
-         * 之前写成 11/21，strcmp 永远不等，这条兜底其实一直没生效过。 */
+        /* 长度要按整段后缀算："/current_max" 是 12 字节，"/constant_charge_current" 是 24 */
         if ((l > 12 && !strcmp(q + l - 12, "/current_max")) ||
             (l > 24 && !strcmp(q + l - 24, "/constant_charge_current"))) {
             if (access(q, F_OK) == 0) { snprintf(out, n, "%s", q); return 0; }
@@ -1440,14 +1512,14 @@ static int scr_read_ma(const char *path, int *ma)
     return 0;
 }
 
-/* 记下息屏时的正常 FCC，作为亮屏接管的目标 */
-static void scr_learn(void)
+/* 记下息屏（或亮屏 ≥2.5A 实快充）时的正常 FCC，作为亮屏接管的目标 */
+static void scr_learn(int min_ma)
 {
     char fcc[MAXPATH];
     int v = 0;
     if (scr_fcc_node(fcc, sizeof fcc) < 0) return;
     if (scr_read_ma(fcc, &v) < 0) return;
-    if (v < 500) return;
+    if (v < min_ma) return;
     if (v > 12000) v = 12000;
 
     char nprev[MAXPATH] = "";
@@ -1546,7 +1618,6 @@ static int scr_apply(void)
 
     char fcc[MAXPATH];
     if (scr_fcc_node(fcc, sizeof fcc) < 0) return 1;
-    /* 息屏也走同一条写回逻辑：驱动在息屏边界会重算 FCC，热管理也可能顺手压下来 */
 
     int tgt = 0;
     int rc = scr_target(&tgt);
@@ -1555,8 +1626,6 @@ static int scr_apply(void)
 
     int cur = 0;
     if (scr_read_ma(fcc, &cur) < 0) return 1;
-    /* 单位看节点原始量级，别看归一后的 cur：cur 已经是 mA，拿它判永远不成立，
-     * 对 µA 节点就会写进 3000（=3mA），接管等于没接管。 */
     char raw[32] = "";
     read_line(fcc, raw, sizeof raw);
     int raw_v = atoi(raw);
@@ -1564,7 +1633,8 @@ static int scr_apply(void)
     if (raw_v > 100000) ua = 1;
     else if (raw_v >= 100) ua = 0;
     else ua = !(strstr(fcc, "/oplus_chg/") || strstr(fcc, "input_current_limit") ||
-                strstr(fcc, "/charger/current_max"));
+                strstr(fcc, "/charger/current_max") || strstr(fcc, "/bcc_current") ||
+                strstr(fcc, "/bcc_max") || strstr(fcc, "/normal_current_now"));
     g_scr_cur = cur;
     {
         const char *base = strrchr(fcc, '/');
@@ -1577,8 +1647,6 @@ static int scr_apply(void)
         unlink(g_scr_fail);
         return 0;
     }
-    /* 死区：离目标不到 25% 不写。驱动自己也在按温度和电压动态算 FCC，
-     * 贴着目标值来回覆盖，电流就在两档之间反复跳，曲线成锯齿。 */
     if (cur >= tgt * 3 / 4) {
         g_scr_on = 1;
         snprintf(g_scr_way_s, sizeof g_scr_way_s, "fcc");
@@ -1588,17 +1656,18 @@ static int scr_apply(void)
     }
 
     if (access(g_scr_orig, F_OK) != 0) {
-        /* 复用上面为判断单位读过的同一份原文，不再重读节点 */
         if (!raw[0]) snprintf(raw, sizeof raw, "%d", cur);
         scr_save_orig(fcc, raw);
     }
     char b[32];
     snprintf(b, sizeof b, "%d\n", ua ? tgt * 1000 : tgt);
-    if (write_str(fcc, b) < 0) return 1;
+    if (write_str(fcc, b) < 0) { scr_mark_bad(fcc); return 1; }
 
     int back = 0;
-    if (scr_read_ma(fcc, &back) < 0) return 1;
-    if (back < tgt * 8 / 10) return 1;
+    if (scr_read_ma(fcc, &back) < 0 || back < tgt * 8 / 10) {
+        scr_mark_bad(fcc);
+        return 1;
+    }
     g_scr_on = 1;
     snprintf(g_scr_way_s, sizeof g_scr_way_s, "fcc");
     write_str(g_scr_way, "fcc\n");
@@ -1636,19 +1705,18 @@ static void scr_tick(void)
             g_scr_fail_at = 0;
             if (!strcmp(logged, "fail")) logged[0] = 0;
         }
+        unlink(g_scr_bad);
         return;
     }
 
     if (!g_screen_on) {
-        /* 息屏只学基准，不写任何节点：驱动在息屏边界会自己把 FCC 放到协议峰值，
-         * 模块这时候回写等于替驱动踩刹车（2.9.73~3.0.4 的老 bug，实测 60W 掉 30W）。
-         * 内核参数那条一写就是「永久忽略屏幕」，息屏必须还原给驱动。 */
-        scr_learn();
+        scr_learn(500);
         char node[MAXPATH];
         if (scr_node(node, sizeof node) == 0 && scr_active()) { scr_release(); logged[0] = 0; }
         return;
     }
 
+    scr_learn(2500);
     /* 不设温度闸：亮屏就接管，直到没在充电为止 */
 
     switch (scr_apply()) {
@@ -1678,12 +1746,11 @@ static void scr_tick(void)
             /* 息屏时失败不落「本机不支持」：节点偶尔读不到，落盘后要等重启才恢复 */
             if (scr_active()) scr_release();
             if (g_screen_on) {
-                /* 状态变了记一条；一直不支持就每 30 分钟兜底一条 ——
-                 * 按轮记会把日志占满（实测 78 条），只记一次又会让后来的人
-                 * 以为这事早就过去了。 */
                 long now = (long)time(NULL);
                 if (strcmp(logged, "fail") || now - g_scr_fail_at >= 1800) {
-                    log_msg("W", "charge", "亮屏快充：本机不支持（无屏幕状态参数，FCC 也写不进去）");
+                    char cand[384] = "";
+                    curr_report(cand, sizeof cand);
+                    log_msg("W", "charge", "亮屏快充：本机不支持（无屏幕状态参数，也没有支持的 FCC 节点；候选：%s）", cand);
                     snprintf(logged, sizeof logged, "fail");
                     g_scr_fail_at = now;
                 }
@@ -1790,7 +1857,7 @@ static void cool_tick(void)
         if (shell_reads(&sr) == 0) max_t = sr.max;
     }
 
-    char tgt_s[16], max_s[16];
+    char tgt_s[16], max_s[16], br_s[16], bs_s[16];
     if (!g_c.temp_mode[0] || !strcmp(g_c.temp_mode, "off"))
         snprintf(tgt_s, sizeof tgt_s, "off");
     else
@@ -1798,11 +1865,18 @@ static void cool_tick(void)
     if (max_t > -100) snprintf(max_s, sizeof max_s, "%d", max_t);
     else snprintf(max_s, sizeof max_s, "?");
 
+    int br = batt_temp_ps();
+    if (br >= 10) snprintf(br_s, sizeof br_s, "%d", br);
+    else snprintf(br_s, sizeof br_s, "?");
+    if (g_batt_sp_on && g_batt_sp_last > 0) snprintf(bs_s, sizeof bs_s, "%d", g_batt_sp_last);
+    else snprintf(bs_s, sizeof bs_s, "off");
+
     if (cur == 0)
-        log_msg("I", "charge", "cool=0 cause=%s shell=%s/%s（当前没被降流）", cause, tgt_s, max_s);
+        log_msg("I", "charge", "cool=0 cause=%s shell=%s/%s batt=%s/%s（当前没被降流）",
+                cause, tgt_s, max_s, br_s, bs_s);
     else
-        log_msg("I", "charge", "cool=%d cause=%s shell=%s/%s（亮屏降流档位，只记录不写入）",
-                cur, cause, tgt_s, max_s);
+        log_msg("I", "charge", "cool=%d cause=%s shell=%s/%s batt=%s/%s（亮屏降流档位，只记录不写入）",
+                cur, cause, tgt_s, max_s, br_s, bs_s);
 
     if (strcmp(cause, g_cool_cause_logged) != 0) {
         if (!strcmp(cause, "spoof_failed")) {
@@ -1810,6 +1884,9 @@ static void cool_tick(void)
                     tgt_s, max_s, why[0] ? why : "-");
         } else if (!strcmp(cause, "low_power")) {
             log_msg("W", "charge", "cool_down=1 = ColorOS 的「仅 10W 充电」开关被打开，与温度无关；关掉它才会恢复");
+        } else if (!strcmp(cause, "thermal")) {
+            log_msg("I", "charge", "壳温已压住但仍被降流（多为电芯 NTC 或系统阶段策略：batt=%s℃ spoof=%s）",
+                    br_s, bs_s);
         }
     }
 
@@ -1908,6 +1985,372 @@ static void unlock_tick(void)
     if (n > 0 && now - last >= 60) {
         log_msg("I", "charge", "阶梯解锁：%d 个节点写 0（原值备份在 run/unlock.orig）", n);
         last = now;
+    }
+}
+
+/* ---------------------------------------------------------------- 协议投票接管 */
+static int g_vote_on = 0;
+static char g_vote_proto[16] = "";
+static int g_vote_ma = 0;
+static int g_vote_at = 0;
+static char g_vote_why[128] = "";
+
+static void read_boot_id(char *out, size_t n)
+{
+    const char *e = getenv("SD_BOOT_ID");
+    if (e && *e) { snprintf(out, n, "%s", e); return; }
+    char p[MAXPATH], b[96] = "";
+    if (read_line(rp("/proc/sys/kernel/random/boot_id", p, sizeof p), b, sizeof b) == 0) {
+        b[strcspn(b, " \t\r\n")] = 0;
+        snprintf(out, n, "%s", b);
+    } else {
+        out[0] = 0;
+    }
+}
+
+static int vote_max_for(const char *proto)
+{
+    if (g_c.vote_max > 0) return g_c.vote_max;
+    if (!strcmp(proto, "ufcs")) return 10900;
+    if (!strcmp(proto, "pps")) return 5800;
+    return 5000;
+}
+
+static const char *vote_name(const char *proto)
+{
+    if (!strcmp(proto, "ufcs")) return "UFCS";
+    if (!strcmp(proto, "pps")) return "PPS";
+    return proto;
+}
+
+static int vote_node_path(const char *proto, char *out, size_t n)
+{
+    if (!strcmp(proto, "ufcs")) { snprintf(out, n, "%s/UFCS_CURR", g_votable); return 0; }
+    if (!strcmp(proto, "pps"))  { snprintf(out, n, "%s/PPS_CURR", g_votable); return 0; }
+    return -1;
+}
+
+static int vote_proto(char *out, size_t n)
+{
+    long tech = -1, vooc = -1;
+    char p[MAXPATH + 64];
+    if (oplus_num("charge_technology", &tech) == 0 && tech >= 1 && tech <= 13) {
+        snprintf(g_vote_why, sizeof g_vote_why, "当前协议为 VOOC(tech=%ld)", tech);
+        return -1;
+    }
+
+    const char *cands[6];
+    int ci = 0;
+    char p0[MAXPATH + 32], p1[MAXPATH + 32], p2[MAXPATH + 32], p3[MAXPATH + 32], p4[MAXPATH + 32];
+    if (g_oplus_usb[0]) {
+        snprintf(p0, sizeof p0, "%s/real_type", g_oplus_usb); cands[ci++] = p0;
+        snprintf(p1, sizeof p1, "%s/type", g_oplus_usb);      cands[ci++] = p1;
+    }
+    snprintf(p2, sizeof p2, "%s/usb/real_type", g_ps);        cands[ci++] = p2;
+    snprintf(p3, sizeof p3, "%s/usb/type", g_ps);             cands[ci++] = p3;
+    snprintf(p4, sizeof p4, "%s/battery/charge_type", g_ps);  cands[ci++] = p4;
+
+    char all[256] = "";
+    size_t ao = 0;
+    for (int i = 0; i < ci; i++) {
+        char b[64] = "";
+        if (read_line(cands[i], b, sizeof b) < 0 || !b[0]) continue;
+        b[strcspn(b, "\r\n")] = 0;
+        if (ao + strlen(b) + 2 < sizeof all) {
+            ao += (size_t)snprintf(all + ao, sizeof all - ao, "%s%s", ao ? " " : "", b);
+        }
+    }
+    if (strcasestr(all, "vooc") || strcasestr(all, "dart") || strcasestr(all, "flash")) {
+        snprintf(g_vote_why, sizeof g_vote_why, "当前协议为私有快充");
+        return -1;
+    }
+    if (oplus_num("voocchg_ing", &vooc) == 0 && vooc == 1) {
+        snprintf(g_vote_why, sizeof g_vote_why, "voocchg_ing=1");
+        return -1;
+    }
+    if (g_oplus_usb[0]) {
+        snprintf(p, sizeof p, "%s/voocchg_ing", g_oplus_usb);
+        if (path_num(p, &vooc) == 0 && vooc == 1) {
+            snprintf(g_vote_why, sizeof g_vote_why, "voocchg_ing=1");
+            return -1;
+        }
+    }
+    if (strcasestr(all, "pps"))  { snprintf(out, n, "pps");  return 0; }
+    if (strcasestr(all, "ufcs")) { snprintf(out, n, "ufcs"); return 0; }
+    snprintf(g_vote_why, sizeof g_vote_why, "当前协议不支持投票（%s）", all[0] ? all : "unknown");
+    return -1;
+}
+
+static int vote_online(const char *proto)
+{
+    char p1[MAXPATH + 48], p2[MAXPATH + 48];
+    snprintf(p1, sizeof p1, "%s/%s/item_id", g_oplus_mms, proto);
+    if (access(p1, F_OK) != 0) return 0;
+    snprintf(p2, sizeof p2, "%s/%s/data", g_oplus_mms, proto);
+    int v1 = -1, v2 = -1;
+    if (read_int(p1, &v1) < 0 || v1 != 0) return -1;
+    if (read_int(p2, &v2) < 0 || v2 != 1) return -1;
+    return 0;
+}
+
+static int vote_lease_read(char *proto, size_t pn, int *orig, char *boot, size_t bn)
+{
+    char line[160] = "";
+    if (read_line(g_vote_lease, line, sizeof line) < 0 || !line[0]) return -1;
+    char p[32] = "", o[32] = "", b[96] = "";
+    int k = sscanf(line, "%31s %31s %95s", p, o, b);
+    if (k < 2) return -1;
+    if (strcmp(p, "ufcs") && strcmp(p, "pps")) return -1;
+    for (int i = 0; o[i]; i++) if (o[i] < '0' || o[i] > '9') return -1;
+    snprintf(proto, pn, "%s", p);
+    *orig = atoi(o);
+    snprintf(boot, bn, "%s", k >= 3 ? b : "");
+    return 0;
+}
+
+static void vote_lease_write(const char *proto, int orig, const char *boot)
+{
+    char b[160];
+    snprintf(b, sizeof b, "%s %d %s\n", proto, orig, boot);
+    write_str(g_vote_lease, b);
+}
+
+static int vote_unsafe(void)
+{
+    if (access(g_vote_hold, F_OK) == 0) return 1;
+    if (access(g_vote_cool, F_OK) == 0) {
+        int until = 0;
+        if (read_int(g_vote_cool, &until) == 0 && until > 0) {
+            if (up_ticks() < until) return 1;
+        }
+        unlink(g_vote_cool);
+    }
+    return 0;
+}
+
+static int vote_apply(const char *proto)
+{
+    char node[MAXPATH + 32], fv[MAXPATH + 48], fa[MAXPATH + 48];
+    if (vote_node_path(proto, node, sizeof node) < 0) return -1;
+    snprintf(fv, sizeof fv, "%s/force_val", node);
+    snprintf(fa, sizeof fa, "%s/force_active", node);
+    if (access(fv, F_OK) != 0) {
+        snprintf(g_vote_why, sizeof g_vote_why, "节点不存在（%s）", node);
+        return -1;
+    }
+    if (access(fv, W_OK) != 0) {
+        snprintf(g_vote_why, sizeof g_vote_why, "force_val 只读");
+        return -1;
+    }
+    int orig = 0;
+    if (read_int(fv, &orig) < 0) {
+        snprintf(g_vote_why, sizeof g_vote_why, "读不到 force_val");
+        return -1;
+    }
+    if (orig < 0) orig = 0;
+
+    int ma = g_c.vote_init;
+    int maxv = vote_max_for(proto);
+    if (ma > maxv) ma = maxv;
+
+    char mab[24], origb[24];
+    snprintf(mab, sizeof mab, "%d", ma);
+    snprintf(origb, sizeof origb, "%d", orig);
+
+    if (write_str(fv, mab) < 0) {
+        snprintf(g_vote_why, sizeof g_vote_why, "写 force_val 失败");
+        return -1;
+    }
+    if (write_str(fa, "1") < 0) {
+        write_str(fv, origb);
+        snprintf(g_vote_why, sizeof g_vote_why, "force_active 不可写（内核未开放 override）");
+        return -1;
+    }
+    int rv = -1, ra = -1;
+    if (read_int(fv, &rv) < 0 || rv != ma) {
+        write_str(fa, "0");
+        write_str(fv, origb);
+        snprintf(g_vote_why, sizeof g_vote_why, "force_val 回读不一致");
+        return -1;
+    }
+    if (read_int(fa, &ra) < 0 || ra != 1) {
+        snprintf(g_vote_why, sizeof g_vote_why, "force_active 回读不是 1");
+        return -1;
+    }
+
+    char bid[96];
+    read_boot_id(bid, sizeof bid);
+    vote_lease_write(proto, orig, bid);
+    g_vote_on = 1;
+    snprintf(g_vote_proto, sizeof g_vote_proto, "%s", proto);
+    g_vote_ma = ma;
+    g_vote_at = up_ticks();
+    g_vote_why[0] = 0;
+    log_msg("I", "vote", "已接管 %s 电流投票：%dmA（原值 %d）", vote_name(proto), ma, orig);
+    return 0;
+}
+
+static void vote_release(const char *reason)
+{
+    char proto[16] = "", bid[96] = "", node[MAXPATH + 32], fv[MAXPATH + 48], fa[MAXPATH + 48];
+    int orig = 0;
+    if (vote_lease_read(proto, sizeof proto, &orig, bid, sizeof bid) < 0) {
+        g_vote_on = 0;
+        unlink(g_vote_lease);
+        return;
+    }
+    if (vote_node_path(proto, node, sizeof node) == 0) {
+        snprintf(fa, sizeof fa, "%s/force_active", node);
+        snprintf(fv, sizeof fv, "%s/force_val", node);
+        if (access(fa, F_OK) == 0) {
+            int cur = -1;
+            int have = (read_int(fv, &cur) == 0);
+            write_str(fa, "0");
+            if (orig > 0 && (!have || cur != orig)) {
+                char origb[24];
+                snprintf(origb, sizeof origb, "%d", orig);
+                write_str(fv, origb);
+            }
+        }
+    }
+    unlink(g_vote_lease);
+    if (g_vote_on) {
+        log_msg("I", "vote", "已交还 %s 电流投票%s%s%s", vote_name(proto),
+                (reason && *reason) ? "（" : "", (reason && *reason) ? reason : "",
+                (reason && *reason) ? "）" : "");
+    }
+    g_vote_on = 0;
+    g_vote_proto[0] = 0;
+    g_vote_ma = 0;
+}
+
+static void vote_recover(void)
+{
+    char proto[16] = "", lbid[96] = "", cbid[96] = "";
+    int orig = 0;
+    if (vote_lease_read(proto, sizeof proto, &orig, lbid, sizeof lbid) < 0) {
+        unlink(g_vote_lease);
+        return;
+    }
+    read_boot_id(cbid, sizeof cbid);
+    if (strcmp(lbid, cbid) != 0) {
+        unlink(g_vote_lease);
+        return;
+    }
+    vote_release("清理上次残留");
+}
+
+static int vote_adjust(void)
+{
+    char node[MAXPATH + 32], fv[MAXPATH + 48];
+    if (vote_node_path(g_vote_proto, node, sizeof node) < 0) return -1;
+    snprintf(fv, sizeof fv, "%s/force_val", node);
+
+    long v = -1;
+    if (ps_num("voltage_now", &v) < 0) {
+        snprintf(g_vote_why, sizeof g_vote_why, "读不到电池电压");
+        return -1;
+    }
+    if (v > 100000) v /= 1000;
+    if (v >= 6000 && v <= 10000) v /= 2;
+    if (v < 3000 || v > 5000) {
+        snprintf(g_vote_why, sizeof g_vote_why, "电压 %ldmV 不在充电区间", v);
+        return -1;
+    }
+
+    int now = up_ticks();
+    if (now - g_vote_at < 3) return 0;
+
+    int maxv = vote_max_for(g_vote_proto);
+    int tgt = g_vote_ma;
+    if (v > g_c.vote_mv) {
+        tgt -= g_c.vote_step;
+        if (tgt < 1000) tgt = 1000;
+    } else if (v < g_c.vote_mv - 200 && tgt < maxv) {
+        tgt += g_c.vote_step;
+        if (tgt > maxv) tgt = maxv;
+    } else {
+        return 0;
+    }
+    if (tgt == g_vote_ma) return 0;
+
+    char tb[24];
+    snprintf(tb, sizeof tb, "%d", tgt);
+    if (write_str(fv, tb) < 0) {
+        snprintf(g_vote_why, sizeof g_vote_why, "写 force_val 失败");
+        return -1;
+    }
+    int rv = -1;
+    if (read_int(fv, &rv) < 0 || rv != tgt) {
+        snprintf(g_vote_why, sizeof g_vote_why, "force_val 回读不一致");
+        return -1;
+    }
+    g_vote_ma = tgt;
+    g_vote_at = now;
+    return 0;
+}
+
+static void vote_tick(void)
+{
+    if (!strcmp(g_c.vote_mode, "off")) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release("开关关闭");
+        g_vote_on = 0;
+        return;
+    }
+    if (vote_unsafe()) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release(g_vote_why[0] ? g_vote_why : "暂停");
+        return;
+    }
+    int bt = batt_temp_ps();
+    if (bt >= 42) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release("电池到熔断线");
+        char cb[32];
+        snprintf(cb, sizeof cb, "%d\n", up_ticks() + 300);
+        write_str(g_vote_cool, cb);
+        return;
+    }
+    if (!strcmp(g_c.vote_mode, "screen") && !g_screen_on) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release("息屏交还");
+        return;
+    }
+    char st[32];
+    batt_status(st, sizeof st);
+    if (strcmp(st, "Charging") != 0) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release("未在充电");
+        return;
+    }
+    char proto[16] = "";
+    if (vote_proto(proto, sizeof proto) < 0) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release(g_vote_why);
+        return;
+    }
+    if (vote_online(proto) < 0) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release("协议已离线");
+        return;
+    }
+    if (!g_vote_on || strcmp(g_vote_proto, proto) != 0 || access(g_vote_lease, F_OK) != 0) {
+        if (access(g_vote_lease, F_OK) == 0) vote_release("协议切换");
+        if (vote_apply(proto) < 0) {
+            log_msg("W", "vote", "无法接管 %s（%s），本次开机不再尝试",
+                    vote_name(proto), g_vote_why[0] ? g_vote_why : "未知");
+            write_str(g_vote_hold, "hard\n");
+        }
+        return;
+    }
+
+    char node[MAXPATH + 32], fa[MAXPATH + 48];
+    if (vote_node_path(proto, node, sizeof node) == 0) {
+        snprintf(fa, sizeof fa, "%s/force_active", node);
+        int fa_v = -1;
+        if (read_int(fa, &fa_v) < 0 || fa_v != 1) {
+            vote_release("系统已收回");
+            write_str(g_vote_hold, "hard\n");
+            return;
+        }
+    }
+    if (vote_adjust() < 0) {
+        if (g_vote_why[0]) log_msg("W", "vote", "调节中止：%s", g_vote_why);
+        vote_release("调节失败");
     }
 }
 
@@ -2149,6 +2592,15 @@ static long chg_input(int charging, long online, long raw_imax)
     char p[MAXPATH + 64];
     long best = 0;
     int norm_ok = (online != 0) && (charging || raw_imax < 100000);
+    if (g_oplus_usb[0]) {
+        long v;
+        snprintf(p, sizeof p, "%s/current_now", g_oplus_usb);
+        if (path_num(p, &v) == 0 && v != 0) {
+            long a = v < 0 ? -v : v;
+            if (norm_ok) a = uv_norm(a);
+            if (a > best) best = a;
+        }
+    }
     for (int i = 0; ps_cand[i]; i++) {
         long v;
         snprintf(p, sizeof p, "%s/%s", g_ps, ps_cand[i]);
@@ -2184,25 +2636,44 @@ static void chg_line(char *out, size_t n, char *sig, size_t sn)
     ps_num("capacity", &cap);
     ps_num("voltage_now", &vbat);
     ibat = chg_current();
-    snprintf(p, sizeof p, "%s/usb/voltage_now", g_ps);
-    path_num(p, &vusb);
-    snprintf(p, sizeof p, "%s/usb/current_max", g_ps);
-    path_num(p, &imax);
-    snprintf(p, sizeof p, "%s/usb/voltage_max", g_ps);
-    path_num(p, &vmax);
-    snprintf(p, sizeof p, "%s/usb/type", g_ps);
-    if (read_line(p, type, sizeof type) < 0) type[0] = 0;
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/voltage_now", g_oplus_usb), path_num(p, &vusb) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/voltage_now", g_ps);
+        path_num(p, &vusb);
+    }
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/current_max", g_oplus_usb), path_num(p, &imax) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/current_max", g_ps);
+        path_num(p, &imax);
+    }
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/voltage_max", g_oplus_usb), path_num(p, &vmax) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/voltage_max", g_ps);
+        path_num(p, &vmax);
+    }
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/type", g_oplus_usb), read_line(p, type, sizeof type) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/type", g_ps);
+        if (read_line(p, type, sizeof type) < 0) type[0] = 0;
+    }
     for (char *q = type; *q; q++) if (*q == '\n' || *q == '\r') *q = 0;
-    snprintf(p, sizeof p, "%s/usb/real_type", g_ps);
-    if (read_line(p, rtype, sizeof rtype) < 0) rtype[0] = 0;
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/real_type", g_oplus_usb), read_line(p, rtype, sizeof rtype) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/real_type", g_ps);
+        if (read_line(p, rtype, sizeof rtype) < 0) rtype[0] = 0;
+    }
     for (char *q = rtype; *q; q++) if (*q == '\n' || *q == '\r') *q = 0;
-    snprintf(p, sizeof p, "%s/usb/online", g_ps);
-    if (path_num(p, &online) < 0) {
-        snprintf(p, sizeof p, "%s/usb/present", g_ps);
-        path_num(p, &online);
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/online", g_oplus_usb), path_num(p, &online) < 0)) {
+        if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/present", g_oplus_usb), path_num(p, &online) < 0)) {
+            snprintf(p, sizeof p, "%s/usb/online", g_ps);
+            if (path_num(p, &online) < 0) {
+                snprintf(p, sizeof p, "%s/usb/present", g_ps);
+                path_num(p, &online);
+            }
+        }
     }
     oplus_num("cool_down", &cool);
-    oplus_num("voocchg_ing", &vooc);
+    if (oplus_num("voocchg_ing", &vooc) < 0) {
+        if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/voocchg_ing", g_oplus_usb), path_num(p, &vooc) < 0)) {
+            snprintf(p, sizeof p, "%s/battery/voocchg_ing", g_ps);
+            path_num(p, &vooc);
+        }
+    }
     oplus_num("charge_technology", &tech);
 
     /* 有的机型 voltage_now / current_max 报 mV/mA，不归一会让 vbat 显示成
@@ -2221,7 +2692,7 @@ static void chg_line(char *out, size_t n, char *sig, size_t sn)
     fmt_uv(vusb, 2, a, sizeof a);
     fmt_uv(imax, 2, b2, sizeof b2);
     fmt_uv(vbat, 3, b3, sizeof b3);
-    char tb[16], ib[24], ibs[24], pins[16] = "?", pbs[16] = "?";
+    char tb[16], ib[24], ibs[24], pins[16] = "?", pbs[16] = "?", vs[16];
     if (bt >= 0) snprintf(tb, sizeof tb, "%d℃", bt);
     else snprintf(tb, sizeof tb, "?");
     if (ibat != -1) snprintf(ib, sizeof ib, "%ldmA", ibat / 1000);
@@ -2233,11 +2704,15 @@ static void chg_line(char *out, size_t n, char *sig, size_t sn)
         long iabs = ibat < 0 ? -ibat : ibat;
         snprintf(pbs, sizeof pbs, "%.1f", (double)iabs * (double)vpack / 1e12);
     }
+    if (vooc == 0 && ibat != -1 && (ibat < 0 ? -ibat : ibat) >= 8000000L)
+        snprintf(vs, sizeof vs, "?");
+    else
+        snprintf(vs, sizeof vs, "%ld", vooc);
     snprintf(out, n,
-             "vusb=%sV iusb=%sA imax=%sA vbat=%sV ibat=%s pin=%sW pb=%sW %ld%% %s cool=%ld vooc=%ld tech=%ld type=%s rtype=%s scr=%d cells=%d status=%s",
+             "vusb=%sV iusb=%sA imax=%sA vbat=%sV ibat=%s pin=%sW pb=%sW %ld%% %s cool=%ld vooc=%s tech=%ld type=%s rtype=%s scr=%d cells=%d status=%s",
              a, ibs, b2, b3, ib, pins, pbs,
              cap, tb,
-             cool, vooc, tech, type[0] ? type : "?", rtype[0] ? rtype : "?", g_screen_on, cells, st);
+             cool, vs, tech, type[0] ? type : "?", rtype[0] ? rtype : "?", g_screen_on, cells, st);
     if (sig && sn) {
         if (chg) {
             long pwk = 0;
@@ -2247,9 +2722,9 @@ static void chg_line(char *out, size_t n, char *sig, size_t sn)
                 pwk = ibm * vpack / 1000000000L;
             }
             snprintf(sig, sn,
-                     "st=%s pw=%ldW cap=%ld bt=%d usb=%ld imax=%s type=%s cool=%ld vooc=%ld tech=%ld scr=%d",
+                     "st=%s pw=%ldW cap=%ld bt=%d usb=%ld imax=%s type=%s cool=%ld vooc=%s tech=%ld scr=%d",
                      st, pwk, cap < 0 ? 0 : cap / 5 * 5, bt < 0 ? 0 : bt / 2 * 2,
-                     vusb > 0 ? (vusb + 500000) / 1000000 : -1, b2, type[0] ? type : "?", cool, vooc, tech,
+                     vusb > 0 ? (vusb + 500000) / 1000000 : -1, b2, type[0] ? type : "?", cool, vs, tech,
                      g_screen_on);
         } else {
             snprintf(sig, sn,
@@ -2402,22 +2877,66 @@ static void batt_sp_off(void)
     spoof_clear_scope(SC_BATT);
     g_batt_sp_on = 0;
     g_batt_sp_last = 0;
+    g_charge_batt_sp = 0;
+}
+
+static void charge_batt_spoof(void)
+{
+    if (strcmp(g_c.temp_mode, "charge") || g_c.batt_spoof > 0) return;
+
+    int real = batt_temp_ps();
+    if (real < 10) return;
+
+    if (g_charge_batt_hot) {
+        if (real <= 39) {
+            g_charge_batt_hot = 0;
+        } else {
+            if (g_charge_batt_sp) { batt_sp_off(); g_charge_batt_sp = 0; }
+            return;
+        }
+    }
+
+    if (real >= 42) {
+        g_charge_batt_hot = 1;
+        if (g_charge_batt_sp) { batt_sp_off(); g_charge_batt_sp = 0; }
+        return;
+    }
+
+    int tgt = g_c.shell_temp;
+    if (tgt < 20) tgt = 20;
+    if (tgt > 33) tgt = 33;
+    if (tgt > 34) tgt = 34;
+
+    if (real <= tgt) {
+        if (g_charge_batt_sp && real < tgt) { batt_sp_off(); g_charge_batt_sp = 0; }
+        return;
+    }
+
+    if (tgt == g_batt_sp_last && g_batt_sp_on) { g_charge_batt_sp = 1; return; }
+    if (spoof_apply(SC_BATT, tgt, 1) == 0) {
+        g_batt_sp_last = tgt;
+        g_batt_sp_on = 1;
+        g_charge_batt_sp = 1;
+    }
 }
 
 static void batt_sp_guard(void)
 {
     int want = g_c.batt_spoof;
     if (want <= 0) {
+        if (!strcmp(g_c.temp_mode, "charge") && g_charge_batt_sp) return;
         if (g_batt_sp_on) batt_sp_off();
+        g_charge_batt_sp = 0;
         return;
     }
-    if (want < 20 || want > 45) { batt_sp_off(); return; }
-    if (!strcmp(g_c.temp_mode, "off")) { batt_sp_off(); return; }
+    if (want < 20 || want > 45) { batt_sp_off(); g_charge_batt_sp = 0; return; }
+    if (!strcmp(g_c.temp_mode, "off")) { batt_sp_off(); g_charge_batt_sp = 0; return; }
     if (!strcmp(g_c.temp_mode, "charge")) {
         char st[32];
         batt_status(st, sizeof st);
         if (strcmp(st, "Charging") && strcmp(st, "Full")) {
             if (g_batt_sp_on) batt_sp_off();
+            g_charge_batt_sp = 0;
             return;
         }
     }
@@ -2511,11 +3030,13 @@ static void charge_tick(void)
     batt_status(st, sizeof st);
     if (strcmp(st, "Charging") && strcmp(st, "Full")) {
         shell_emul(0);
+        if (g_charge_batt_sp) batt_sp_off();
         g_tl_real[0] = g_tl_out[0] = g_tl_lim[0] = g_tl_zone[0] = 0;
         return;
     }
     /* 不设电量阈值：插着电就一直伪装，充到 100% 也不再交还 */
     shell_emul(shell_target());
+    charge_batt_spoof();
 }
 
 /* ------------------------------------------------------------------ 高刷 */
@@ -2899,6 +3420,7 @@ static void restore_all(void)
     spoof_clear();
     shell_emul(0);
     scr_release();
+    vote_release("守护退出");
     unlock_restore();
     g_batt_sp_on = 0;
     log_msg("I", "daemon", "收到退出信号，伪装/屏幕/阶梯状态已还原");
@@ -2927,6 +3449,19 @@ static void paths_init(void)
     }
     rp("/sys/class/graphics/fb0/blank", g_fb, sizeof g_fb);
     rp("/sys/class/oplus_chg/battery", g_oplus, sizeof g_oplus);
+    {
+        const char *ou = getenv("SD_OPLUS_USB");
+        if (ou && *ou) snprintf(g_oplus_usb, sizeof g_oplus_usb, "%s", ou);
+        else rp("/sys/class/oplus_chg/usb", g_oplus_usb, sizeof g_oplus_usb);
+    }
+    {
+        const char *vt = getenv("SD_VOTABLE");
+        if (vt && *vt) snprintf(g_votable, sizeof g_votable, "%s", vt);
+        else rp("/proc/oplus-votable", g_votable, sizeof g_votable);
+        const char *mm = getenv("SD_OPLUS_MMS");
+        if (mm && *mm) snprintf(g_oplus_mms, sizeof g_oplus_mms, "%s", mm);
+        else rp("/sys/class/oplus_mms", g_oplus_mms, sizeof g_oplus_mms);
+    }
     rp("/proc/shell-temp", g_shellproc, sizeof g_shellproc);
 
     const char *bl = getenv("SD_BL");
@@ -2946,9 +3481,13 @@ static void paths_init(void)
     snprintf(g_scr_orig, sizeof g_scr_orig, "%s/scr.orig", g_run);
     snprintf(g_scr_way, sizeof g_scr_way, "%s/scr.way", g_run);
     snprintf(g_scr_fail, sizeof g_scr_fail, "%s/scr.fail", g_run);
+    snprintf(g_scr_bad, sizeof g_scr_bad, "%s/scr.bad", g_run);
     snprintf(g_fcc_norm, sizeof g_fcc_norm, "%s/fcc.norm", g_run);
     snprintf(g_fcc_node, sizeof g_fcc_node, "%s/fcc.node", g_run);
     snprintf(g_unlock_orig, sizeof g_unlock_orig, "%s/unlock.orig", g_run);
+    snprintf(g_vote_lease, sizeof g_vote_lease, "%s/vote.lease", g_data);
+    snprintf(g_vote_hold, sizeof g_vote_hold, "%s/vote.hold", g_run);
+    snprintf(g_vote_cool, sizeof g_vote_cool, "%s/vote.cool", g_run);
     snprintf(g_spoof_flag, sizeof g_spoof_flag, "%s/spoof.pending", g_run);
     snprintf(g_sensor, sizeof g_sensor, "%s/sensor", g_run);
     snprintf(g_hb, sizeof g_hb, "%s/hb", g_run);
@@ -3025,6 +3564,7 @@ static int hot_cutoff_check(void)
             g_tl_out[0] = 0;
             g_tl_lim[0] = 0;
             if (scr_active()) scr_release();
+            vote_release("高温保护");
             unlock_restore();
             if (g_batt_sp_on) batt_sp_off();
             if (g_spoof_ok[SC_CORE] || g_spoof_ok[SC_NONCORE]) {
@@ -3050,6 +3590,37 @@ static int hot_cutoff_check(void)
     g_tl_out[0] = 0;
     g_tl_lim[0] = 0;
     return 1;
+}
+
+/* 覆盖层兜底（仅真机非 sysroot 测试模式）：复用 lib/qc.sh 的 sd_mount_watch（含 NoMount 健康检查与 mw.hold 熔断） */
+static void mount_watch_hook(void)
+{
+    if (g_sys[0] || !g_moddir[0]) return;
+    char hold[MAXPATH + 16], lib[MAXPATH + 16];
+    snprintf(hold, sizeof hold, "%s/mw.hold", g_run);
+    if (access(hold, F_OK) == 0) return;
+    snprintf(lib, sizeof lib, "%s/lib/qc.sh", g_moddir);
+    if (access(lib, F_OK) != 0) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int fd = open("/dev/null", O_RDWR);
+        if (fd >= 0) {
+            dup2(fd, 0);
+            dup2(fd, 1);
+            dup2(fd, 2);
+            if (fd > 2) close(fd);
+        }
+        execl("/system/bin/sh", "sh", "-c",
+              "SD_DATA=\"$1\" SD_MODDIR=\"$2\" MODDIR=\"$2\" . \"$2/lib/qc.sh\"; sd_state_load; sd_mount_watch",
+              "qc-mw", g_data, g_moddir, (char *)NULL);
+        execl("/bin/sh", "sh", "-c",
+              "SD_DATA=\"$1\" SD_MODDIR=\"$2\" MODDIR=\"$2\" . \"$2/lib/qc.sh\"; sd_state_load; sd_mount_watch",
+              "qc-mw", g_data, g_moddir, (char *)NULL);
+        _exit(127);
+    } else if (pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+    }
 }
 
 /* 一轮热路径。返回本轮该睡多久。 */
@@ -3087,6 +3658,8 @@ static int loop_once(int *mode_changed)
         g_curr_ex = ex;
     }
 
+    if (g_tick_n == 1 || g_tick_n % 8 == 4) mount_watch_hook();
+
     char st[32];
     batt_status(st, sizeof st);
     int charging = !strcmp(st, "Charging") || !strcmp(st, "Full");
@@ -3096,6 +3669,7 @@ static int loop_once(int *mode_changed)
 
     if (!hot_cut) {
         scr_tick();
+        vote_tick();
         unlock_tick();
         spoof_pending();
         batt_sp_guard();
@@ -3119,6 +3693,7 @@ static int loop_once(int *mode_changed)
                 apply_core_nc(g_tick_n % 40 == 0);
             } else {
                 shell_emul(0);
+                if (g_charge_batt_sp) batt_sp_off();
                 g_tl_out[0] = 0;
                 g_tl_lim[0] = 0;
                 if (g_spoof_ok[SC_CORE] || g_spoof_ok[SC_NONCORE]) {
@@ -3271,18 +3846,31 @@ static void log_env(void)
                 emul_n, has_proc ? "yes" : "no", g_shell_fmt, g_sh_n);
     }
 
-    snprintf(p, sizeof p, "%s/usb/type", g_ps);
-    if (read_line(p, type, sizeof type) < 0) type[0] = 0;
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/type", g_oplus_usb), read_line(p, type, sizeof type) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/type", g_ps);
+        if (read_line(p, type, sizeof type) < 0) type[0] = 0;
+    }
     type[strcspn(type, "\r\n")] = 0;
-    snprintf(p, sizeof p, "%s/usb/real_type", g_ps);
-    if (read_line(p, rt, sizeof rt) < 0) rt[0] = 0;
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/real_type", g_oplus_usb), read_line(p, rt, sizeof rt) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/real_type", g_ps);
+        if (read_line(p, rt, sizeof rt) < 0) rt[0] = 0;
+    }
     rt[strcspn(rt, "\r\n")] = 0;
-    oplus_num("voocchg_ing", &vooc);
+    if (oplus_num("voocchg_ing", &vooc) < 0) {
+        if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/voocchg_ing", g_oplus_usb), path_num(p, &vooc) < 0)) {
+            snprintf(p, sizeof p, "%s/battery/voocchg_ing", g_ps);
+            path_num(p, &vooc);
+        }
+    }
     oplus_num("charge_technology", &tech);
-    snprintf(p, sizeof p, "%s/usb/voltage_max", g_ps);
-    path_num(p, &vmax);
-    snprintf(p, sizeof p, "%s/usb/current_max", g_ps);
-    path_num(p, &cmax);
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/voltage_max", g_oplus_usb), path_num(p, &vmax) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/voltage_max", g_ps);
+        path_num(p, &vmax);
+    }
+    if (!g_oplus_usb[0] || (snprintf(p, sizeof p, "%s/current_max", g_oplus_usb), path_num(p, &cmax) < 0)) {
+        snprintf(p, sizeof p, "%s/usb/current_max", g_ps);
+        path_num(p, &cmax);
+    }
     vmax = uv_norm(vmax);
     cmax = uv_norm(cmax);
     log_msg("I", "env", "usb type=%s real_type=%s vooc=%ld tech=%ld vmax=%ld cmax=%ld",
@@ -3499,6 +4087,7 @@ int main(int argc, char **argv)
 
     conf_load();
     lock_acquire();
+    vote_recover();
     curr_prepare();
     zones_scan();
     sync_desc();

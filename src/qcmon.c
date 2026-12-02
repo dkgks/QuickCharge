@@ -3578,13 +3578,11 @@ static void sync_desc(void)
     if (!f) return;
     char line[MAXLINE], buf[8192];
     size_t o = 0;
-    int has_id = 0, has_name = 0, seen_desc = 0, ends_nl = 1;
+    int seen_desc = 0, ends_nl = 1;
     while (fgets(line, sizeof line, f)) {
         size_t ll = strlen(line);
         int n;
         ends_nl = (ll > 0 && line[ll - 1] == '\n');
-        if (!strncmp(line, "id=", 3)) has_id = 1;
-        else if (!strncmp(line, "name=", 5)) has_name = 1;
         if (!strncmp(line, "description=", 12)) {
             char *e = line + ll;
             while (e > line && (e[-1] == '\n' || e[-1] == '\r')) *--e = 0;
@@ -3599,7 +3597,7 @@ static void sync_desc(void)
         o += (size_t)n;
     }
     fclose(f);
-    if (o == 0 || !has_id || !has_name) return;
+    if (o == 0) return;
     if (!seen_desc) {
         int n = snprintf(buf + o, sizeof buf - o, "%sdescription=%s\n", ends_nl ? "" : "\n", want);
         if (n < 0 || (size_t)n >= sizeof buf - o) return;

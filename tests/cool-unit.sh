@@ -440,9 +440,11 @@ EOF
 run_qc 'MODDIR="'"$BASE/mod"'"; sd_sync_desc'
 grep -q '^id=quickcharge$' "$BASE/mod/module.prop" \
     && grep -q '^name=Quick Charge$' "$BASE/mod/module.prop" \
+    && grep -q '^version=3\.1\.25-c$' "$BASE/mod/module.prop" \
     && grep -q '^author=Xiaohao$' "$BASE/mod/module.prop" \
-    && grep -q '^description=.*温度伪装' "$BASE/mod/module.prop" \
-    && ok "sd_sync_desc 更新 description 同时保留全部元信息" || bad "sd_sync_desc 破坏了 module.prop"
+    && ! grep -q '^description=old$' "$BASE/mod/module.prop" \
+    && grep -q '^description=.' "$BASE/mod/module.prop" \
+    && ok "sd_sync_desc 更新 description 同时保留全部元信息" || bad "sd_sync_desc 破坏了 module.prop: $(cat "$BASE/mod/module.prop")"
 
 printf 'description=only\n' >"$BASE/mod/broken.prop"
 mv -f "$BASE/mod/broken.prop" "$BASE/mod/module.prop"

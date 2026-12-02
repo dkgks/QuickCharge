@@ -1,25 +1,20 @@
-# Quick Charge v3.1.23 (Shell)
+# Quick Charge v3.1.24 (Shell)
 
-合入上游 `XiaohaoQvQ/QuickCharge` `v3.2.8` / `v3.2.9` 关键改进并对 UFCS/PPS 自动提流引擎进行全面稳定性与安全加固，继续保留方案 A（默认开启 `ufcs_auto=1` + WebUI 一键开关）、单文件 `lib/qc.sh` 与全套 Fork 特性（`versionCode: 3012301`）。
+合入上游 `XiaohaoQvQ/QuickCharge` `v3.2.10` (`e9f2dd28`)、`v3.2.11` (`e3c045e0`) 与 `141b0336` 全部功能改进，并修复审计发现的多项日志默认/升级陷阱与 `tiers` 诊断单位/判定缺陷，继续保留单文件 `lib/qc.sh` 与全套 Fork 特性（`versionCode: 3012401`）。
 
 ## 主要变更
 
-- **UFCS / PPS 节点定位与单位锁定加固**：
-  - **节点白名单与危险节点排除**：`sd_uf_locate()` 保留精确路径优先，模糊匹配仅允许同时命中协议名（`ufcs`/`pps`）与电流关键字（`curr`/`ibat`/`icl`/`fcc`）的目录，显式排除 `disable`/`vol`/`vbus`/`exit`/`temp`（如 `UFCS_DISABLE`）。
-  - **µA/mA 单位锁定与三段式租约**：`ufcs.lease` 升级为 `<proto> <orig> <unit>`；读取 `0` 等低值时保持已锁定单位不再误将 `ua` 退回 `ma`，回滚与恢复严格按原单位写回，且仅在 `force_active` 存在时才执行写 `0`。
-  - **安全接管与软退避（`run/ufcs.soft`）**：移除 `1200mA` 猜测兜底；接管前强制电池电压与真实温度可读（读不到温度按安全侧 fail-closed 退出/交还）；若 `force_val` 不可读或超出 `[800, 12000]mA` 区间，仅写入 120 秒软退避 `run/ufcs.soft`（拔线或 `action.sh ufcs on` 立即清除），不再误触发永久 `ufcs.hold`。
-  - **回读校验与重启时间回绕修复**：写入 `force_val` 后强制校验回读值落入 `[90%, 110%]` 区间，失败自动按原单位回滚并转入 `ufcs.hold` + 冷却；修复 `sd_uf_cool_ok()` / `sd_uf_soft_ok()` 在设备重启后 `now < t` 导致冷却/退避卡死的问题，启动自检时自动清理残留标记。
-- **接管期闭环控制与协议防误判**：
-  - **2S 折半下界与租约协议一致性**：2S 串联电池电压折半下界调整为 `5200–10000mV`（支持低电量双电芯）；租约期间检测协议变更（含 `ufcs <-> pps` 切换）立即安全交还。
-  - **3 拍防抖与恒流区护航**：`force_active` 掉线改为连续 3 拍防抖（前 2 拍仅重拉 `force_active=1`，连续 3 拍被系统收回才交还并冷却）；恒流区（`mv < target - 80`）仅在控制步长不变且节点值被系统压低时补写（最多 3 次，防内核硬限幅下空转重写）。
-  - **安全 votable 协议兜底**：在 MMS / `tech` / `voocchg_ing`（同步多路径）与显式协议字符串之后，仅在 `val > 0` 或（非自持租约且 `force_active=1 && force_val > 0`）时通过 votable 识别 `ufcs`/`pps`，杜绝 PD/VOOC 下残留 `force_val` 误判。
-- **调度、CLI 与 WebUI 优化**：
-  - `service.sh` 消除 `_sd_pause` 边界重复 tick，持租期间同步将主休眠上限收敛至 `10s`，启动清理一并移除旧 `ufcs.cool` / `ufcs.soft`。
-  - `action.sh json` 新增 `uf_hold` / `uf_soft` / `uf_cool` 状态位，CLI 与 WebUI 清晰区分 `节点不可写`、`冷却中`、`退避重试` 与 `已停用`。
-- **测试覆盖**：扩展 `tests/ufcs-unit.sh`，覆盖三段租约、`force_val=0` 软退避、重启时间回绕、µA 零值防覆盖与恒流护航、`UFCS_DISABLE` 排除、3 拍防抖、`ufcs <-> pps` 切换交还、2S `5500mV` 折半、读温失败安全交还及安全 votable 协议判定。
+- **诊断日志两态化与默认开启（合入 `e9f2dd28` + 修复 L1/L2/L4）**：
+  - **默认值与两态开关**：默认 `log_level` 由 `1` 调整为 `2`（开启即详细级）；CLI（`action.sh level on|off`）、交互菜单与 WebUI 统一收口为两态开关（`开启` / `关闭`，兼容旧参数 `0|1|2|3|4`），同时修正 `action.sh` 帮助文案准确说明 `off` 仅保留错误日志并清理死代码分支。
+  - **修复新装与升级卡死（L1/L2）**：同步更新 `customize.sh` 新装默认 `log_level=2`，新增 `defrev < 7` 迁移逻辑将旧配置的 `1`/`3`/`4` 自动归并到 `2`（保留用户主动设置的 `0`）；`sd_state_load` / `sd_state_get` / `sd_state_set` 统一归一化非零值为 `2`，根治旧版 `log_level=3/4` 升级后后台持续刷调试日志且 WebUI 无法关闭的问题。
+- **`tiers` 温控档位与限流点诊断重构（合入 `e3c045e0` + `141b0336` + 修复 T1–T7）**：
+  - **窄屏双行布局与双路径无遮蔽探测（T4/T5）**：采用更紧凑的双行表格布局并标注 `[oplus]` 来源；同时展示 `$SD_PS/battery` 与 `$SD_OPLUS_CHG` 双方节点，修复 `power_supply` 桩节点遮蔽 `oplus_chg` 真实限流（如 `thermal_charging=1`）的问题；补充探测 `chg_current_max`、`$SD_OPLUS_USB/current_max` 以及 `oplus_cool_down` / `charger/cool_down`；更新 `sd_probe` votable 说明文案。
+  - **精确 mA / µA 单位识别与 `charge_control_limit` 档位区分（T1/T2）**：按节点类型与量级（`>100000` 为 µA，否则为 mA）转换电流，修复 `bcc_current` / `oplus_chg/*` / `input_current_limit` 被误除 `1000` 导致少显示 1000 倍以及 `<1000mA` 丢单位、遗漏 `chg_current_max` 的问题；`charge_control_limit` 自动区分温控档位索引（如 `档位 4`，不再误报 `0mA`）与电流值。
+  - **安全限流点判定与离线保护（T3/T5/T6/T7）**：独立校验归一化 mA 后的 `fcc` 与 `cmax`（支持 `chg_current_max` 兜底且限幅 `<=50000mA`），修复单侧为空时 `[ "" -gt 0 ]` 语法报错、跨路径混用 mA/µA 误判及 32 位整数溢出；区分 `cool_down=1`（10W 用户限流）与 `>=2`（温控降档）；`thermal_charging` 判定支持所有非零值；未插电离线状态跳过无效限流判定并先执行 `sd_proto_forget` 防协议缓存陈旧；全面修复 `dash`/`mksh`/BusyBox 引号分词及前导零（如 `0800`）八进制解析风险。
+- **测试覆盖**：新增 `tests/tiers-log-unit.sh` 并接入 GitHub Actions CI，完整覆盖 `log_level` 默认/归一化/迁移与 `sd_tier_report` 全矩阵场景（T1–T7）。
 
 ## 发布产物
 
-- `QuickCharge-v3.1.23.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v3.1.24.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明

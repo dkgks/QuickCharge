@@ -10,12 +10,12 @@
 - **物理高温断开兜底（Fork 新增）**：可选 `hot_cutoff`（`off` 或 `42–55℃`），达到阈值后主动恢复真实温控，降温 `3℃` 滞回后自动重接。
 - **快充路径解锁与核温伪装**：支持开启核温（`core` / `noncore` `20–100℃`）、电池温度伪装（`batt` `20–45℃`）及快充电流限制解除（`unlock`）。
 - **高刷刷新率锁定**：支持全局锁定 `90–185Hz`（`soft` / `hard` 模式）与后台掉刷守护（`hzguard`）。
-- **WebUI 与命令行双控制**：支持 KernelSU / APatch WebUI 可视化面板及 `action.sh` CLI。
+- **WebUI 与命令行双控制**：支持 KernelSU / APatch WebUI 可视化面板及 `action.sh` CLI；诊断日志默认开启（两态开关 `on` / `off`），`tiers` 面板支持双路径探测与精确单位判定。
 - **无弹窗静默安装与稳健状态恢复**：移除安装期额外弹窗；亮/灭屏写失败（`scr.fail`）仅在拔线时清理并保留已校准的 `fcc.norm`。
 
 ## 快速上手
 
-1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.23.zip`。
+1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.24.zip`。
 2. 在 Magisk / KernelSU / APatch 中刷入模块并重启。
 3. 通过模块 **WebUI** 或终端执行控制脚本即可调整参数。
 
@@ -28,6 +28,7 @@
 | 物理高温断开 (`hot_cutoff`) | `off` | `off` / `42–55℃`（降温 `3℃` 自动恢复） |
 | 电池/核温伪装 | `off` | 电池 `20–45℃`，核心/非核心 `20–100℃` |
 | 快充解锁 (`chg_unlock`) | `0`（关） | `on` / `off` |
+| 诊断日志 (`log_level`) | `2`（开） | `on`（默认开启详细级）/ `off`（仅留错误） |
 | 轮询周期 (`tick`) | `15s` | 守护进程刷新间隔 |
 
 ## 常用 CLI 命令
@@ -53,10 +54,10 @@ sh action.sh overrides on         # 覆盖层开关 (on / off)
 # 状态排查与维护
 sh action.sh status               # 查看运行状态与当前伪装参数
 sh action.sh chg                  # 查看充电器与电池实时状态
-sh action.sh tiers                # 查看温控档位信息
+sh action.sh tiers                # 查看温控档位与限流点诊断
 sh action.sh zones                # 查看已识别的 thermal_zone
 sh action.sh logs daemon 50       # 查看日志 (i|w|e|boot|daemon)
-sh action.sh level 1              # 设置日志级别 (0-4)
+sh action.sh level on             # 诊断日志开关 (on / off，默认开启；off 仅留错误)
 sh action.sh rebuild              # 重建温控节点映射
 sh action.sh restart              # 重启守护进程
 sh action.sh reset                # 重置全部配置为默认值
@@ -64,5 +65,5 @@ sh action.sh reset                # 重置全部配置为默认值
 
 ## 分支与构建
 
-- 本分支包含基于 GitHub Actions 的单元测试（`chg-unit`、`cool-unit`、`mount-unit`、`zone-rank`、`ufcs-unit`）与自动打包 Release 流程。
+- 本分支包含基于 GitHub Actions 的单元测试（`chg-unit`、`cool-unit`、`mount-unit`、`zone-rank`、`ufcs-unit`、`tiers-log-unit`）与自动打包 Release 流程。
 - 上游致谢：[XiaohaoQvQ/QuickCharge](https://github.com/XiaohaoQvQ/QuickCharge)

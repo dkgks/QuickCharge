@@ -1,20 +1,19 @@
-# Quick Charge v3.1.24 (Shell)
+# Quick Charge v3.1.25 (Shell)
 
-合入上游 `XiaohaoQvQ/QuickCharge` `v3.2.10` (`e9f2dd28`)、`v3.2.11` (`e3c045e0`) 与 `141b0336` 全部功能改进，并修复审计发现的多项日志默认/升级陷阱与 `tiers` 诊断单位/判定缺陷，继续保留单文件 `lib/qc.sh` 与全套 Fork 特性（`versionCode: 3012401`）。
+基于实机抓包诊断修复 ColorOS 17 / SM8850（如 realme RMX5200 等机型）`/proc/shell-temp` 读写格式不对称导致亮屏 SuperVOOC 仅约 10W 的问题，同时保留全套 Fork 特性与三路闭环校验（`versionCode: 3012501`）。
 
 ## 主要变更
 
-- **诊断日志两态化与默认开启（合入 `e9f2dd28` + 修复 L1/L2/L4）**：
-  - **默认值与两态开关**：默认 `log_level` 由 `1` 调整为 `2`（开启即详细级）；CLI（`action.sh level on|off`）、交互菜单与 WebUI 统一收口为两态开关（`开启` / `关闭`，兼容旧参数 `0|1|2|3|4`），同时修正 `action.sh` 帮助文案准确说明 `off` 仅保留错误日志并清理死代码分支。
-  - **修复新装与升级卡死（L1/L2）**：同步更新 `customize.sh` 新装默认 `log_level=2`，新增 `defrev < 7` 迁移逻辑将旧配置的 `1`/`3`/`4` 自动归并到 `2`（保留用户主动设置的 `0`）；`sd_state_load` / `sd_state_get` / `sd_state_set` 统一归一化非零值为 `2`，根治旧版 `log_level=3/4` 升级后后台持续刷调试日志且 WebUI 无法关闭的问题。
-- **`tiers` 温控档位与限流点诊断重构（合入 `e3c045e0` + `141b0336` + 修复 T1–T7）**：
-  - **窄屏双行布局与双路径无遮蔽探测（T4/T5）**：采用更紧凑的双行表格布局并标注 `[oplus]` 来源；同时展示 `$SD_PS/battery` 与 `$SD_OPLUS_CHG` 双方节点，修复 `power_supply` 桩节点遮蔽 `oplus_chg` 真实限流（如 `thermal_charging=1`）的问题；补充探测 `chg_current_max`、`$SD_OPLUS_USB/current_max` 以及 `oplus_cool_down` / `charger/cool_down`；更新 `sd_probe` votable 说明文案。
-  - **精确 mA / µA 单位识别与 `charge_control_limit` 档位区分（T1/T2）**：按节点类型与量级（`>100000` 为 µA，否则为 mA）转换电流，修复 `bcc_current` / `oplus_chg/*` / `input_current_limit` 被误除 `1000` 导致少显示 1000 倍以及 `<1000mA` 丢单位、遗漏 `chg_current_max` 的问题；`charge_control_limit` 自动区分温控档位索引（如 `档位 4`，不再误报 `0mA`）与电流值。
-  - **安全限流点判定与离线保护（T3/T5/T6/T7）**：独立校验归一化 mA 后的 `fcc` 与 `cmax`（支持 `chg_current_max` 兜底且限幅 `<=50000mA`），修复单侧为空时 `[ "" -gt 0 ]` 语法报错、跨路径混用 mA/µA 误判及 32 位整数溢出；区分 `cool_down=1`（10W 用户限流）与 `>=2`（温控降档）；`thermal_charging` 判定支持所有非零值；未插电离线状态跳过无效限流判定并先执行 `sd_proto_forget` 防协议缓存陈旧；全面修复 `dash`/`mksh`/BusyBox 引号分词及前导零（如 `0800`）八进制解析风险。
-- **测试覆盖**：新增 `tests/tiers-log-unit.sh` 并接入 GitHub Actions CI，完整覆盖 `log_level` 默认/归一化/迁移与 `sd_tier_report` 全矩阵场景（T1–T7）。
+- **修复 `/proc/shell-temp` 单值读出却需 `idx` 写入导致的亮屏降档（实机根因修复）**：
+  - **写后即验与自动回退（`plain -> idx -> name`）**：部分 Oplus 内核读取 `/proc/shell-temp` 返回无换行的单整数（如 `39329`），旧版 `sd_shell_fmt_detect` 会误判并缓存为 `plain` 格式（仅写 `25000\n`），而被内核静默忽略、只接受 `<index> <millideg>`（`0 25000\n`..`9 25000\n`）。现每次写入 `/proc/shell-temp` 后立即通过 `sd_shell_proc_temp` 回读校验，若写入被拒或回读仍偏离目标 `>2℃`，自动轮询回退到 `idx` / `name` / `plain` 并刷新缓存 `run/shell.fmt`（同时记录切换日志）。
+  - **单值 `idx` 写入容错与无换行读取**：`sd_shell_proc_write_fmt` 在部分通道（如 `4..9`）返回 `EINVAL` 时不再提前中断，只要任一索引写入成功即继续；`sd_shell_proc_temp` 使用 `while IFS= read -r line || [ -n "$line" ]` 兼容无末尾换行符节点及多行 `idx` / `name` 输出。
+- **壳温闭环校验纳管 `/proc/shell-temp` 与开机清理陈旧格式缓存**：
+  - `sd_shell_verify()` 现同步校验三路 `thermal_zone` 与 `/proc/shell-temp` 回读温度，防止 `emul_temp` 生效但 `/proc/shell-temp` 保持真实高温时误判 `ok=1` 并卡死在缓存快路径。
+  - `post-fs-data.sh` 与 `service.sh` 启动清理阶段一并移除旧 `run/shell.fmt`，避免跨版本升级残留错误格式缓存。
+- **测试覆盖**：`tests/cool-unit.sh` 新增 `[6b]` 组测试，覆盖无换行 `/proc/shell-temp` 读取、回读漂移判失败与 `plain -> idx` 自动切换写入。
 
 ## 发布产物
 
-- `QuickCharge-v3.1.24.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v3.1.25.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明

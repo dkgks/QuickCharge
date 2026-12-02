@@ -1,6 +1,6 @@
 # Quick Charge v3.1.25 (Shell)
 
-基于实机抓包诊断修复 ColorOS 17 / SM8850（如 realme RMX5200 等机型）`/proc/shell-temp` 读写格式不对称导致亮屏 SuperVOOC 仅约 10W 的问题，同时保留全套 Fork 特性与三路闭环校验（`versionCode: 3012501`）。
+基于实机抓包诊断同时修复两项影响 ColorOS 17 / SM8850 / KernelSU 用户体验的隐藏问题：（1）`/proc/shell-temp` 读写格式不对称导致亮屏 SuperVOOC 仅约 10W；（2）Android Toybox `tr -d '\000'` 误判健康 UTF-8 `module.prop` 触发 UTF-16 误转码，导致 KernelSU 不显示模块名称、版本号与作者（`versionCode: 3012501`）。
 
 ## 主要变更
 
@@ -10,7 +10,10 @@
 - **壳温闭环校验纳管 `/proc/shell-temp` 与开机清理陈旧格式缓存**：
   - `sd_shell_verify()` 现同步校验三路 `thermal_zone` 与 `/proc/shell-temp` 回读温度，防止 `emul_temp` 生效但 `/proc/shell-temp` 保持真实高温时误判 `ok=1` 并卡死在缓存快路径。
   - `post-fs-data.sh` 与 `service.sh` 启动清理阶段一并移除旧 `run/shell.fmt`，避免跨版本升级残留错误格式缓存。
-- **测试覆盖**：`tests/cool-unit.sh` 新增 `[6b]` 组测试，覆盖无换行 `/proc/shell-temp` 读取、回读漂移判失败与 `plain -> idx` 自动切换写入。
+- **修复 KernelSU 中模块名称 / 版本 / 作者消失（Toybox `tr -d '\000'` 误杀 `module.prop`）**：
+  - `sd_prop_has_nul()` 改用 `od -tx1` 精确检测真正的 `0x00` 字节，修复 Android Toybox `tr -d '\000'` 将后两位 `00` 当作字面 ASCII `'0'` 删除（删掉 `versionCode=3012400` 里的 `0`）从而把正常 UTF-8 `module.prop` 误判为 UTF-16 并覆写为乱码（`摩婴極正...`）的严重缺陷。
+  - 加固 `sd_prop_fix()` 与 `sd_sync_desc()`：转码输出必须包含 `id=`、`^name=`、`^version=` 方可替换原文件，写入前固定权限 `0644`，拒绝覆写缺失关键字段的文件。
+- **测试覆盖**：`tests/cool-unit.sh` 新增 `[6b]`（无换行 `/proc/shell-temp` 读取与 `plain -> idx` 自动切换）与 `[13]`（`module.prop` NUL 误判防护、UTF-16 恢复与 `sd_sync_desc` 完整性校验）。
 
 ## 发布产物
 

@@ -1,22 +1,27 @@
-# Quick Charge v3.1.25 (Shell)
+# Quick Charge v3.1.26 (Shell)
 
-基于实机抓包诊断同时修复两项影响 ColorOS 17 / SM8850 / KernelSU 用户体验的隐藏问题：（1）`/proc/shell-temp` 读写格式不对称导致亮屏 SuperVOOC 仅约 10W；（2）Android Toybox `tr -d '\000'` 误判健康 UTF-8 `module.prop` 触发 UTF-16 误转码，导致 KernelSU 不显示模块名称、版本号与作者（`versionCode: 3012501`）。
+选择性同步上游 `XiaohaoQvQ/QuickCharge` `v3.2.12`–`v3.2.18`（`3b0bd3fb`..`441fcdba`）中的高价值修复与诊断增强，剔除会破坏 Oplus `/proc/shell-temp` 写入、绕过 UFCS 高温熔断或导致 `mksh` 32 位溢出的上游缺陷，继续保留全部 Fork 特性与 RMX5200 实机闭环校验（`versionCode: 3012601`）。
 
 ## 主要变更
 
-- **修复 `/proc/shell-temp` 单值读出却需 `idx` 写入导致的亮屏降档（实机根因修复）**：
-  - **写后即验与自动回退（`plain -> idx -> name`）**：部分 Oplus 内核读取 `/proc/shell-temp` 返回无换行的单整数（如 `39329`），旧版 `sd_shell_fmt_detect` 会误判并缓存为 `plain` 格式（仅写 `25000\n`），而被内核静默忽略、只接受 `<index> <millideg>`（`0 25000\n`..`9 25000\n`）。现每次写入 `/proc/shell-temp` 后立即通过 `sd_shell_proc_temp` 回读校验，若写入被拒或回读仍偏离目标 `>2℃`，自动轮询回退到 `idx` / `name` / `plain` 并刷新缓存 `run/shell.fmt`（同时记录切换日志）。
-  - **单值 `idx` 写入容错与无换行读取**：`sd_shell_proc_write_fmt` 在部分通道（如 `4..9`）返回 `EINVAL` 时不再提前中断，只要任一索引写入成功即继续；`sd_shell_proc_temp` 使用 `while IFS= read -r line || [ -n "$line" ]` 兼容无末尾换行符节点及多行 `idx` / `name` 输出。
-- **壳温闭环校验纳管 `/proc/shell-temp` 与开机清理陈旧格式缓存**：
-  - `sd_shell_verify()` 现同步校验三路 `thermal_zone` 与 `/proc/shell-temp` 回读温度，防止 `emul_temp` 生效但 `/proc/shell-temp` 保持真实高温时误判 `ok=1` 并卡死在缓存快路径。
-  - `post-fs-data.sh` 与 `service.sh` 启动清理阶段一并移除旧 `run/shell.fmt`，避免跨版本升级残留错误格式缓存。
-- **修复 KernelSU 中模块名称 / 版本 / 作者消失（Toybox `tr -d '\000'` 误杀 `module.prop`）**：
-  - `sd_prop_has_nul()` 改用 `od -tx1` 精确检测真正的 `0x00` 字节，修复 Android Toybox `tr -d '\000'` 将后两位 `00` 当作字面 ASCII `'0'` 删除（删掉 `versionCode=3012400` 里的 `0`）从而把正常 UTF-8 `module.prop` 误判为 UTF-16 并覆写为乱码（`摩婴極正...`）的严重缺陷。
-  - 加固 `sd_prop_fix()` 与 `sd_sync_desc()`：转码输出必须包含 `id=`、`^name=`、`^version=` 方可替换原文件，写入前固定权限 `0644`，拒绝覆写缺失关键字段的文件。
-- **测试覆盖**：`tests/cool-unit.sh` 新增 `[6b]`（无换行 `/proc/shell-temp` 读取与 `plain -> idx` 自动切换）与 `[13]`（`module.prop` NUL 误判防护、UTF-16 恢复与 `sd_sync_desc` 完整性校验）。
+- **温区伪装清单撤销与热源隔离（P0）**：
+  - `sd_spoof_apply` 将实际挂载节点落盘到 `run/spoof.<scope>.list`，`sd_spoof_clear_scope` 按清单精确卸载（修复 `core` 命中兜底温区后卸载不掉的隐患），`action.sh` 单组关闭后按状态重挂仍启用的另一组作用域，同时保证 `hot_cutoff`、关闭模式与拔线撤回不被重挂破坏。
+  - `noncore` 作用域排除 PA / WiFi 等热源保护温区（`sd_zone_is_hot_load`），并在诊断样本中标注 `热源跳过`。
+- **UFCS / PPS 提流稳定性与卸载安全收口（P0/P1）**：
+  - `uninstall.sh` 统一 GPLv3 开源头并在清理数据前读取 `run/ufcs.lease` 释放残留 `force_active=1` 并按原值上限恢复 `force_val`（保留 `/proc/shell-temp` 不归零，避免低温限流）。
+  - `sd_uf_release` 改为先回读 `force_val` 再清 `force_active=0`，防止清零激活位同时擦掉票值导致跳过恢复。
+  - 新增 `sd_uf_vusb_ok`（仅在可读入电压低于 `4V` 时静默跳过，不阻断无电压节点机型）、分层退避（握手 `<800mA` 为 `20s`，不可读为 `120s`，软退避日志 `600s` 节流）与被系统抢票 `60s` 冷却，以及在安全/在位/温控校验之后的 2 拍 `unknown` 协议抖动容忍。
+- **并发锁、读数精度与脚本安全加固（P0/P1）**：
+  - `sd_state_set` 升级为基于 `.state.lock/pid` 的 PID 存活与 TOCTOU 宽限锁（兼容 Toybox `sleep` 与 C 守护锁协议），失败时不再污染内存缓存并向调用方透传错误。
+  - 修复 `sd_chg_input_v` 小电流涓流（如 `14000µA`）在 `raw_imax >= 100000` 驱动上被误放大成 `14A/70W` 的问题；`sd_scr_apply` 增加上界回读校验并在单位错配时还原原值，`_sd_curr_unit` 补充 `step_charging_current`。
+  - 修复 `sd_umount_module_mounts` 空变量通配、`sd_usb_present` 补 ColorOS `$SD_OPLUS_USB` 回退、`sd_scr_node` / `sd_cool_node` 5 分钟负缓存 TTL、`sd_transform` 不可读返回 `skip(2)`、`sd_hz_readpair` 去掉非引号 heredoc 展开、`action.sh reboot-safe` 全状态重置、`sd_state_load` 清空遗漏字段、`sd_state_dump` 归一 `log_level`、裸 `date +%s` 安全封装及 `sd_desc_text` 局部变量声明。
+- **新增诊断功能（P2，重写排雷）**：
+  - `_sd_pause` 2 秒切片新增 32 位 `mksh` 安全算术与支持双电芯 `vpack` 的 `sd_pwr_drop_watch`，记录「掉功率」「功率恢复」与「输入降档」事件（`30s` 节流）。
+  - `action.sh check` 新增输入电压 / 实测电流 / 端口上限三元组检查（优先读取 `$SD_OPLUS_USB/current_max`）。
+- **测试覆盖**：扩展 `tests/cool-unit.sh`、`tests/ufcs-unit.sh` 与 `tests/state-unit.sh` 并全部接入 CI。
 
 ## 发布产物
 
-- `QuickCharge-v3.1.25.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v3.1.26.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明

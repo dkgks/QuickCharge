@@ -651,7 +651,7 @@ out=$(run_qc '
     sd_pwr_drop_watch
     cat "$SD_LOG" 2>/dev/null
 ')
-echo "$out" | grep -q '掉功率：80W → 10W' && ok "相对折半掉功率 80W→10W（≥4W）触发" || bad "相对掉功率未触发: $out"
+echo "$out" | grep -q '掉功率 80W→10W' && ok "相对折半掉功率 80W→10W（≥4W）触发" || bad "相对掉功率未触发: $out"
 echo "$out" | grep -q 'vote=.*fcc=.*lease=' && ok "掉功率/降档日志含 vote/fcc/lease 详情" || bad "掉功率日志缺详情: $out"
 
 grep -q '疑似冲突' "$MOD/customize.sh" && bad "customize.sh 仍含冲突模块扫描告警" || ok "customize.sh 已移除冲突模块误报扫描"

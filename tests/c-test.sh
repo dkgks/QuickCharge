@@ -1219,13 +1219,14 @@ has "C: 相对折半掉功率 (~25W->~10W) 触发" "W \[charge\] 掉功率：" "
 has "C: 掉功率日志含 vote/fcc/lease 详情" "vote=.*fcc=.*lease=" "$BASE/data/log.txt"
 daemon_stop
 
-# 32e. spoof_one 落盘 <zone>.real 并在退出后清理
+# 32e. spoof_one 落盘 <zone>.real 缓存真值并在退出后清理
 setup
-state static 30 45
+state static 30 42
 screen_on
 daemon_start
 sleep 4
 [ -f "$BASE/data/run/thermal_zone2.real" ] && ok "C: spoof_one 落盘 thermal_zone2.real" || bad "C: 未落盘 thermal_zone2.real"
+chk "C: thermal_zone2.real 缓存挂前真值 45" "$(tr -d ' \r\n' <"$BASE/data/run/thermal_zone2.real" 2>/dev/null)" "45"
 daemon_stop
 [ ! -e "$BASE/data/run/thermal_zone2.real" ] && ok "C: 停服清理 thermal_zone2.real" || bad "C: 未清理 thermal_zone2.real"
 

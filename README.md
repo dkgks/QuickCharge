@@ -7,6 +7,7 @@
 ## 核心特性
 
 - **壳温伪装与三路回读验证**：支持 `charge`（默认，基准 `30℃`，可调 `20–33℃`）、`static`、`off` 三种模式；自动探测 `/proc/shell-temp` 格式（`idx` / `name` / `plain`），写入后回读壳温三路传感器确认生效，并输出 `cool_down` 降档归因。
+- **电压红线 OVP 保护（Fork 双仓同步）**：2 秒切片实时监控单芯电压（双电芯 `≥6000mV` 自动按芯数折算），软线 `ovp_mv`（默认 `4575mV`）连两拍或硬线 `4610mV` 单拍触发时立即撤回 UFCS/PPS 电流票交还原厂控制，并写 `run/ovp.hold` 锁存至拔线（支持 `action.sh ovp <on|off|4300-4650>`）。
 - **物理高温断开兜底（Fork 新增）**：可选 `hot_cutoff`（`off` 或 `42–55℃`），达到阈值后主动恢复真实温控，降温 `3℃` 滞回后自动重接。
 - **快充路径解锁与核温伪装**：支持开启核温（`core` / `noncore` `20–100℃`）、电池温度伪装（`batt` `20–45℃`）及快充电流限制解除（`unlock`）。
 - **高刷刷新率锁定**：支持全局锁定 `90–185Hz`（`soft` / `hard` 模式）与后台掉刷守护（`hzguard`）。
@@ -15,7 +16,7 @@
 
 ## 快速上手
 
-1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.27.zip`。
+1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.28.zip`。
 2. 在 Magisk / KernelSU / APatch 中刷入模块并重启。
 3. 通过模块 **WebUI** 或终端执行控制脚本即可调整参数。
 
@@ -27,6 +28,7 @@
 | 基准壳温 (`shell_temp`) | `30℃` | `20–33℃`（外加动态曲线偏移 `+12℃`） |
 | 物理高温断开 (`hot_cutoff`) | `off` | `off` / `42–55℃`（降温 `3℃` 自动恢复） |
 | 电池/核温伪装 | `off` | 电池 `20–45℃`，核心/非核心 `20–100℃` |
+| 电压红线 (`ovp_guard`/`ovp_mv`) | `1` / `4575` | 单芯过压撤票交还原厂（软线 `4300–4650mV` 连两拍 / 硬线 `4610mV` 单拍） |
 | 快充解锁 (`chg_unlock`) | `0`（关） | `on` / `off` |
 | 诊断日志 (`log_level`) | `2`（开） | `on`（默认开启详细级）/ `off`（仅留错误） |
 | 轮询周期 (`tick`) | `15s` | 守护进程刷新间隔 |
@@ -45,6 +47,7 @@ sh action.sh core 55              # 设置核心温控伪装 (20-100 或 off)
 sh action.sh noncore 55           # 设置非核心温控伪装 (20-100 或 off)
 sh action.sh unlock on            # 开启快充电流解锁 (on / off)
 sh action.sh ufcs on              # UFCS/PPS 自动提流 (on / off / mv N / t N)
+sh action.sh ovp on               # 电压红线开关/阈值 (on / off / 4300-4650)
 
 # 刷新率与显示策略
 sh action.sh hz 120 soft          # 锁定刷新率 (90-185 [soft|hard] 或 off)
@@ -65,5 +68,5 @@ sh action.sh reset                # 重置全部配置为默认值
 
 ## 分支与构建
 
-- 本分支包含基于 GitHub Actions 的单元测试（`chg-unit`、`cool-unit`、`mount-unit`、`zone-rank`、`ufcs-unit`、`tiers-log-unit`）与自动打包 Release 流程。
+- 本分支包含基于 GitHub Actions 的单元测试（`chg-unit`、`cool-unit`、`ovp-unit`、`mount-unit`、`zone-rank`、`ufcs-unit`、`tiers-log-unit`）与自动打包 Release 流程。
 - 上游致谢：[XiaohaoQvQ/QuickCharge](https://github.com/XiaohaoQvQ/QuickCharge)

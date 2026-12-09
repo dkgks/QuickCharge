@@ -1,6 +1,6 @@
 # Quick Charge v3.1.29 (Shell)
 
-采用高价值全量合入策略（方案 B + 有界 UFCS 安全滑块），同步上游 `XiaohaoQvQ/QuickCharge` `v3.2.27`–`v3.2.40` 中的 9 项安全/可靠性修复与 WebUI 响应重构，继续坚持 `cool_down` 严格只读与 Fork 全部安全底线（`versionCode: 3012901`）。
+同步上游 `XiaohaoQvQ/QuickCharge` `v3.2.27`–`v3.2.40` 中的 9 项安全/可靠性修复与 WebUI 响应重构，并新增有界 UFCS 提流熔断温度滑块（`36–55℃`，默认 `42℃`），继续坚持 `cool_down` 严格只读与 Fork 全部安全底线（`versionCode: 3012901`）。
 
 ## 主要变更
 

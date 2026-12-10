@@ -886,9 +886,9 @@ cat >"$BASE/fps_120.xml" <<'EOF'
 </Thermal>
 EOF
 run_qc 'sd_xf_fps "'"$BASE/fps_120.xml"'" "'"$BASE/fps_120.out"'"'
-chk "sd_xf_fps 120/90.5/60 全替换成最高档 120" "$(grep -c 'fps="120"' "$BASE/fps_120.out" 2>/dev/null || echo 0)" "3"
-chk "sd_xf_fps 不越界写 144" "$(grep -c 'fps="144"' "$BASE/fps_120.out" 2>/dev/null || echo 0)" "0"
-chk "sd_xf_fps 替换小数 90.5" "$(grep -c 'fps="90.5"' "$BASE/fps_120.out" 2>/dev/null || echo 0)" "0"
+chk "sd_xf_fps 120/90.5/60 全替换成最高档 120" "$(grep -c 'fps="120"' "$BASE/fps_120.out" 2>/dev/null || true)" "3"
+chk "sd_xf_fps 不越界写 144" "$(grep -c 'fps="144"' "$BASE/fps_120.out" 2>/dev/null || true)" "0"
+chk "sd_xf_fps 替换小数 90.5" "$(grep -c 'fps="90.5"' "$BASE/fps_120.out" 2>/dev/null || true)" "0"
 
 cat >"$BASE/fps_165.xml" <<'EOF'
 <Thermal>

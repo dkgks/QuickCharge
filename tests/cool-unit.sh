@@ -907,7 +907,7 @@ rc_nf=0
 run_qc 'sd_xf_fps "'"$BASE/fps_none.xml"'" "'"$BASE/fps_none.out"'"' || rc_nf=$?
 chk "sd_xf_fps 无 fps 属性返回 0 并原样复制" "$rc_nf:$(cat "$BASE/fps_none.out" 2>/dev/null)" "0:<Thermal><Item level=\"1\"/></Thermal>"
 
-setup
+setup; mkdir -p "$BASE/data/run"
 printf 'ok=1 why=ok fmt=none up=10 max=30\n' >"$BASE/data/run/shell.state"
 run_cool 1
 grep -q '壳温已压住但仍被降流（多为电芯 NTC 或系统阶段策略：batt=34℃）' "$BASE/data/log.txt" 2>/dev/null \

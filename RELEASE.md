@@ -1,21 +1,22 @@
-# Quick Charge v3.1.31 (Shell)
+# Quick Charge v3.1.32 (Shell)
 
-同步上游 `XiaohaoQvQ/QuickCharge` `v3.2.44`–`v3.2.48` 关键稳定性修复，重点解决 120Hz 机型帧率表改写回落、公有 UFCS/PPS 接管末端电压过冲，以及只读诊断日志中的实时电池温度显示问题（`versionCode: 3013101`）。
+修复真机运行期遇到的异常 sysfs 节点触发 `tr` 满核卡死问题，同步修复同次开机重跑启动脚本清空日志、软链配置目录重复生成及满电快照标签显示问题（`versionCode: 3013201`）。
 
 ## 主要变更
 
-- **帧率表改写恢复统一 `144`（源自 `v3.2.45`）**：
-  - `sd_xf_fps` 恢复将 `thermallevel_to_fps.xml` 中的 `fps` 属性统一改写为 `144`。在 ColorOS 中，`144` 等效于不限制帧率，系统会保持设备当前最高刷新率；显式写入文件最高档 `120` 反而可能导致部分 120Hz 机型回落锁 60fps。
-- **UFCS / PPS 提流控制律与高电量/末端电压保护（源自 `v3.2.44` / `v3.2.45`）**：
-  - `sd_uf_next` 死区由 `±80mV` 收窄至 `±50mV`，超压降流增益提升至 `-10 mA/mV`（单拍最多 `-3000mA`），升流调整为 `+0.25 mA/mV`（单拍上限 `+200mA`），下限由 `1000mA` 降至 `800mA`。
-  - 接管时电量 `≥70%` 直接交还系统按阶段收流；运行中当单芯端电压达到 `ufcs_mv + 120mV` 时直接压低至 `1500mA`，逼近 `ovp_mv - 35mV` 时主动撤票并冷却 60 秒（不锁死至拔线），降低高功率下 IR 压降触发硬保护的概率。
-  - 同时继续保留本分支的 `ufcs_t` 有界熔断保护（`36–55℃`，默认 `42℃`）及对原厂私有 UFCS / VOOC 的兼容性。
-- **降流只读诊断日志修复（源自 `v3.2.48`）**：
-  - `sd_cool_tick` 在 `thermal` 归因下改用实时电池温度读取，避免关闭或使用 `static` 电池温区伪装时打印 `batt=?℃`；同步细化 `odd` 节点语义说明。
-- **测试覆盖**：更新并扩展 `tests/cool-unit.sh` 与 `tests/ufcs-unit.sh`，覆盖统一 `144` 改写、实时电池温度日志、新控制律边界、`≥70%` 不接管及红线前温和撤票逻辑。
+- **根治 `sd_read1` 读取异常 sysfs 节点导致 `tr` 满核死循环**：
+  - sysfs 节点 `stat` 大小恒为 4096（`[ -s ]` 为真），部分节点（如部分机型的 `normal_current_now`）在 `read()` 报错时若退回到 `tr -d ' \t\r\n' <"$1"`，会导致 Android `tr` 进程陷入死循环占满单核 CPU 并卡住 `service.sh`。
+  - `sd_read1` 改用纯 shell 有界 `while IFS= read -r` 读取并移除 `tr -d` 兜底，兼容无尾随换行、首行空白及错误节点读取失败返回。
+- **同次开机重跑 `post-fs-data.sh` 保留已有日志**：
+  - `post-fs-data.sh` 在调用 `sd_log_reset` 前增加 `sd_log_is_current` 检查，仅在冷重启（`boot_id` 变化）或首次建立日志时重置 `log.txt` / `log.old.txt`，同次开机内的热重载或软重启不再误清前半程充电日志。
+- **配置扫描软链目录去重**：
+  - `sd_build_overrides` 遍历 `SD_CFG_DIRS` 时先通过 `pwd -P` 解析物理路径去重，避免 `/system/vendor/etc` 与 `/vendor/etc` 为同一软链目录时生成重复覆盖文件并误报「部分挂载」。
+- **满电状态日志标签修正**：
+  - `sd_chg_snapshot` 在电池状态切换为 `Full` 时使用「充满」标签，不再误显示为「插电」。
+- **测试覆盖**：`tests/cool-unit.sh` 新增第 `[21]` 组回归断言。
 
 ## 发布产物
 
-- `QuickCharge-v3.1.31.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v3.1.32.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明

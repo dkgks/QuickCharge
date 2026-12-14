@@ -9,15 +9,16 @@
 - **壳温伪装与三路回读验证**：支持 `charge`（默认，基准 `30℃`，可调 `20–33℃`）、`static`、`off` 三种模式；自动探测 `/proc/shell-temp` 格式（`idx` / `name` / `plain`），写入后回读壳温三路传感器确认生效，并保持 `cool_down` 严格只读（含 `odd` 节点反相归因，不误报温控也不主动写节点）。
 - **电压红线 OVP 与亮屏快充联动保护（Fork 双仓同步）**：2 秒切片实时监控单芯电压（双电芯 `≥6000mV` 自动按芯数折算），软线 `ovp_mv`（默认 `4575mV`）连两拍或硬线 `4610mV` 单拍触发时立即撤回 UFCS/PPS 电流票并释放亮屏快充 FCC 覆写，写 `run/ovp.hold` 锁存至拔线（锁存期禁止重夺与重写 FCC；支持 `action.sh ovp <on|off|4300-4650>`）。
 - **有界 UFCS / PPS 提流安全熔断（Fork 定制）**：支持 UFCS / PPS 自动提流（含 `charge_technology` 14=SVOOC / 15=UFCS / ≥16=PD 精准识别），默认熔断温度 `42℃`，WebUI 提供 `36–55℃` 有界安全滑块，严格拒绝 `0`（无温度墙）配置。
+- **电池伪装真值高温熔断与失读保护（Fork 强化）**：新增有界电池伪装熔断阈值 `batt_stop`（手动模式默认 `44℃`，可调 `36–50℃`）与 `batt_stop_chg`（充电自动伪装默认 `40℃`，可调 `36–50℃`），均带 `3℃` 滞回恢复并严禁设为 `0`（无上限）；真实电池温度无法读取时立即主动撤回伪装（fail-closed），且支持 `uevent` 的 `POWER_SUPPLY_TEMP=` 与 `TEMP=` 双字段解析。
 - **物理高温断开兜底（Fork 新增）**：可选 `hot_cutoff`（`off` 或 `42–55℃`），达到阈值后主动恢复真实温控，降温 `3℃` 滞回后自动重接。
-- **快充路径解锁与核温伪装**：支持开启核温（`core` / `noncore` `20–100℃`）、电池温度伪装（`batt` `20–45℃`）及快充电流限制解除（`unlock`，充电门控 + 写后回读校验 + 20s 功率观测）。
+- **快充路径解锁与核温伪装**：支持开启核温（`core` / `noncore` `20–100℃`）、电池温度伪装（`batt` `20–45℃`，支持 `batt stop` / `batt stop_chg` 调整熔断阈值）及快充电流限制解除（`unlock`，充电门控 + 写后回读校验 + 20s 功率观测）。
 - **高刷刷新率锁定**：支持全局锁定 `90–185Hz`（`soft` / `hard` 模式）与后台掉刷守护（`hzguard`）。
-- **WebUI 响应优化与守护保活**：WebUI 采用单飞 `load()`、`_inflight` 去重、滑块命令返回即解锁与 900ms 合并刷新、长操作超时保护与 `:disabled` 旋转提示；守护启动自动设置 `oom_score_adj=-1000` 并脱离 WebUI cgroup 子组防误杀；挂载来源校验精确匹配 `/data` 剥离前缀，不误卸其他模块挂载。
-- **无弹窗静默安装与稳健状态恢复**：移除安装期额外弹窗；跨重启 `now < last` 保护防止开机时间归零卡死补挂；亮/灭屏写失败（`scr.fail`）仅在拔线时清理并保留已校准的 `fcc.norm`。
+- **WebUI 双曲线监控与健壮性增强**：实时功耗卡片升级为功率（W）+ 电池温度（℃）双曲线（温度缺读自动断线不假补 `0`），新增电量百分比、采样时间戳、失读 `.stale` 灰态提示、`sampleEpoch` 防旧回调覆盖、后台自动停采与 `1s / 3s / 5s` 刷新频率切换；`_inflight` 升级为回调队列并在写失败后 300ms 自动重拉状态回纠控件；保留单飞 `load()`、30ms 让帧与 `:disabled` 旋转提示。
+- **状态原子写入、热点去 fork 与守护保活**：`state.conf` 升级为单趟原子写入并兼容无尾随换行/CRLF；功耗中值计算、刷新率查询与 `action.sh` 热点路径大幅减少子进程 fork；守护启动自动设置 `oom_score_adj=-1000` 并脱离 WebUI cgroup 子组；卸载清理增加路径限定的进程兜底回收。
 
 ## 快速上手
 
-1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.32.zip`。
+1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.33.zip`。
 2. 在 Magisk / KernelSU / APatch 中刷入模块并重启。
 3. 通过模块 **WebUI** 或终端执行控制脚本即可调整参数。
 
@@ -29,6 +30,7 @@
 | 基准壳温 (`shell_temp`) | `30℃` | `20–33℃`（外加动态曲线偏移 `+12℃`） |
 | 物理高温断开 (`hot_cutoff`) | `off` | `off` / `42–55℃`（降温 `3℃` 自动恢复） |
 | 电池/核温伪装 | `off` | 电池 `20–45℃`，核心/非核心 `20–100℃` |
+| 电池伪装熔断 (`batt_stop`/`batt_stop_chg`) | `44℃` / `40℃` | 真实电池温度有界熔断（`36–50℃`，降温 `3℃` 恢复，失读立即撤回，严禁设 `0`） |
 | 电压红线 (`ovp_guard`/`ovp_mv`) | `1` / `4575` | 单芯过压撤票并释放亮屏 FCC 交还原厂（软线 `4300–4650mV` 连两拍 / 硬线 `4610mV` 单拍） |
 | UFCS 提流熔断 (`ufcs_auto`/`ufcs_t`) | `1` / `42℃` | 自动接管 UFCS/PPS，WebUI 滑块有界 `36–55℃`（严禁设 `0`） |
 | 快充解锁 (`chg_unlock`) | `0`（关） | `on` / `off` |
@@ -45,6 +47,8 @@ sh action.sh temp charge          # 启用充电动态温控（可选传入目�
 sh action.sh base 29              # 设置基准壳温 (20-33)
 sh action.sh cutoff 48            # 设置物理高温断开阈值 (42-55 或 off)
 sh action.sh batt 32              # 设置电池伪装温度 (20-45 或 off)
+sh action.sh batt stop 44         # 设置手动电池伪装熔断温度 (36-50，严禁设 0)
+sh action.sh batt stop_chg 40     # 设置充电自动电池伪装熔断温度 (36-50，严禁设 0)
 sh action.sh core 55              # 设置核心温控伪装 (20-100 或 off)
 sh action.sh noncore 55           # 设置非核心温控伪装 (20-100 或 off)
 sh action.sh unlock on            # 开启快充电流解锁 (on / off)

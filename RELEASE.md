@@ -1,22 +1,28 @@
-# Quick Charge v3.1.32 (Shell)
+# Quick Charge v3.1.33 (Shell)
 
-修复真机运行期遇到的异常 sysfs 节点触发 `tr` 满核卡死问题，同步修复同次开机重跑启动脚本清空日志、软链配置目录重复生成及满电快照标签显示问题（`versionCode: 3013201`）。
+新增电池伪装真值高温熔断与温度失读自动撤回保护，全面升级 WebUI 实时功耗双曲线监控与指令队列健壮性，并优化状态原子写入及采样热点性能（`versionCode: 3013301`）。
 
 ## 主要变更
 
-- **根治 `sd_read1` 读取异常 sysfs 节点导致 `tr` 满核死循环**：
-  - sysfs 节点 `stat` 大小恒为 4096（`[ -s ]` 为真），部分节点（如部分机型的 `normal_current_now`）在 `read()` 报错时若退回到 `tr -d ' \t\r\n' <"$1"`，会导致 Android `tr` 进程陷入死循环占满单核 CPU 并卡住 `service.sh`。
-  - `sd_read1` 改用纯 shell 有界 `while IFS= read -r` 读取并移除 `tr -d` 兜底，兼容无尾随换行、首行空白及错误节点读取失败返回。
-- **同次开机重跑 `post-fs-data.sh` 保留已有日志**：
-  - `post-fs-data.sh` 在调用 `sd_log_reset` 前增加 `sd_log_is_current` 检查，仅在冷重启（`boot_id` 变化）或首次建立日志时重置 `log.txt` / `log.old.txt`，同次开机内的热重载或软重启不再误清前半程充电日志。
-- **配置扫描软链目录去重**：
-  - `sd_build_overrides` 遍历 `SD_CFG_DIRS` 时先通过 `pwd -P` 解析物理路径去重，避免 `/system/vendor/etc` 与 `/vendor/etc` 为同一软链目录时生成重复覆盖文件并误报「部分挂载」。
-- **满电状态日志标签修正**：
-  - `sd_chg_snapshot` 在电池状态切换为 `Full` 时使用「充满」标签，不再误显示为「插电」。
-- **测试覆盖**：`tests/cool-unit.sh` 新增第 `[21]` 组回归断言。
+- **电池伪装真值高温熔断与失读保护**：
+  - 新增有界电池伪装真值熔断参数 `batt_stop`（手动电池伪装默认 `44℃`，可调 `36–50℃`）与 `batt_stop_chg`（充电自动电池伪装默认 `40℃`，可调 `36–50℃`），触发后自动撤回电池 NTC 伪装并带 `3℃` 滞回恢复，严格拒绝设为 `0`（无上限）。
+  - 真实电池温度读数缺失或异常时立即执行 fail-closed 撤回，并在 `sd_spoof_batt_off` 中校验节点卸载状态，未成功卸载时自动在下轮重试；`action.sh batt` 新增 `batt stop <36-50>` 与 `batt stop_chg <36-50>` 子命令，且在电池超温或温度不可读时拒绝挂载手动伪装。
+  - 收紧 `ufcs_t` 上限至 `36–55℃`（默认 `42℃`，严禁设 `0`），保持全链路有界安全保护。
+- **传感器解析、状态原子写入与卸载清理加固**：
+  - `sd_batt_temp_v` 同时匹配 `uevent` 中的 `POWER_SUPPLY_TEMP=` 与 `TEMP=` 字段，提升机型兼容性。
+  - `sd_state_load` 兼容末行无换行符与 CRLF 行尾；`sd_state_set` 改用单趟原子写入（环境变量传值 + 临时文件 `mv -f` 替换），避免反斜杠转义失真与并发拼行。
+  - `uninstall.sh` 新增按模块目录限定的 `pkill -TERM -f` 兜底回收，避免残留守护进程。
+- **采样与热点路径性能提升**：
+  - `sd_power_median` 改用纯 shell 5 点插入排序并收紧负号数字校验；`sd_power_json` 采用定点整数算力与平台缓存并复用已采电压/电流；`_sd_hz_list` 改用纯 shell 读取并增加 30s 失败负缓存；`action.sh` 减少无关温区扫描与 `sd_do_json` 子进程 fork 次数。
+- **WebUI 实时监控与交互健壮性升级**：
+  - 新增 `metricNumber()` 严格数值校验，避免空串、`null` 或 `NaN` 静默归零。
+  - 实时功耗卡片升级为「充电功率（W）+ 电池温度（℃）」双曲线展示，温度缺读时自动留白断线而不假补 `0`；补充电池电量百分比、采样时间戳与读数异常 `.stale` 提示状态。
+  - 新增 `sampleEpoch` 代次校验防止过期异步回调覆盖新数据，支持页面切后台自动暂停采样，并提供 `1s / 3s / 5s` 采样间隔切换（本地持久化）。
+  - `_inflight` 升级为同命令回调队列，并发点击不再丢失完成回调；指令写失败后 300ms 自动重新拉取后端状态回纠滑块与按钮。
+- **测试覆盖**：`tests/cool-unit.sh` 新增第 `[22]` 组回归断言并同步覆盖原子状态写入与有界熔断校验。
 
 ## 发布产物
 
-- `QuickCharge-v3.1.32.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v3.1.33.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明

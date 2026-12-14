@@ -13,12 +13,12 @@
 - **物理高温断开兜底（Fork 新增）**：可选 `hot_cutoff`（`off` 或 `42–55℃`），达到阈值后主动恢复真实温控，降温 `3℃` 滞回后自动重接。
 - **快充路径解锁与核温伪装**：支持开启核温（`core` / `noncore` `20–100℃`）、电池温度伪装（`batt` `20–45℃`，支持 `batt stop` / `batt stop_chg` 调整熔断阈值）及快充电流限制解除（`unlock`，充电门控 + 写后回读校验 + 20s 功率观测）。
 - **高刷刷新率锁定**：支持全局锁定 `90–185Hz`（`soft` / `hard` 模式）与后台掉刷守护（`hzguard`）。
-- **WebUI 双曲线监控与健壮性增强**：实时功耗卡片升级为功率（W）+ 电池温度（℃）双曲线（温度缺读自动断线不假补 `0`），新增电量百分比、采样时间戳、失读 `.stale` 灰态提示、`sampleEpoch` 防旧回调覆盖、后台自动停采与 `1s / 3s / 5s` 刷新频率切换；`_inflight` 升级为回调队列并在写失败后 300ms 自动重拉状态回纠控件；保留单飞 `load()`、30ms 让帧与 `:disabled` 旋转提示。
+- **全新 ColorOS 17 光场液态玻璃 WebUI（浅色 / 深色 / 跟随系统）**：单文件零外部依赖重构为「监控 / 保护 / 设置」三标签悬浮液态玻璃面板，内置顶部流体云实时状态胶囊、实时快充协议识别（OPPO 私有 UFCS / SuperVOOC / UFCS / PPS / PD 等）、发光双曲线实时功率与电池温度 SVG 曲线（温度缺读自动断线不假补 `0`、`1s / 3s / 5s` 刷新频率持久化、`sampleEpoch` 防过期回调、后台自动暂停）、机身温控直调卡、四重安全保护独立滑块、芯片温控折叠抽屉以及内置运行日志/环境自检查看器；保留单飞 `load()`、`_inflight` 回调队列、30ms 让帧与写失败 300ms 自动回纠。
 - **状态原子写入、热点去 fork 与守护保活**：`state.conf` 升级为单趟原子写入并兼容无尾随换行/CRLF；功耗中值计算、刷新率查询与 `action.sh` 热点路径大幅减少子进程 fork；守护启动自动设置 `oom_score_adj=-1000` 并脱离 WebUI cgroup 子组；卸载清理增加路径限定的进程兜底回收。
 
 ## 快速上手
 
-1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v3.1.33.zip`。
+1. 前往 [Releases](https://github.com/dkgks/QuickCharge/releases/latest) 下载 `QuickCharge-v4.0.0.zip`。
 2. 在 Magisk / KernelSU / APatch 中刷入模块并重启。
 3. 通过模块 **WebUI** 或终端执行控制脚本即可调整参数。
 

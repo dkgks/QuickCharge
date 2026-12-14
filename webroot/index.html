@@ -573,7 +573,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 13px;
+      margin-bottom: 10px;
     }
 
     .watt-block {
@@ -613,6 +613,7 @@
       align-items: center;
       gap: 5px;
       padding: 5px 11px 5px 9px;
+      margin: 0 0 12px;
       border-radius: var(--radius-pill);
       background: var(--proto-bg);
       color: var(--proto-fg);
@@ -632,9 +633,9 @@
     }
 
     .protocol-text {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      white-space: normal;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
     }
 
     .protocol-prefix {
@@ -1785,12 +1786,6 @@
               <span class="watt-num" id="pw">—</span>
               <span class="watt-unit">W</span>
             </div>
-            <div class="protocol-pill" id="protoBadge">
-              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M9.4 1.5L3.6 8.9h4.1l-1.1 5.6 5.8-7.4H8.3l1.1-5.6z"/>
-              </svg>
-              <span class="protocol-text"><span class="protocol-prefix">当前协议：</span><span class="protocol-name" id="protoName">检测中…</span></span>
-            </div>
           </div>
 
           <div class="energy-ring-wrap" id="ringWrap" aria-label="当前电量">
@@ -1809,6 +1804,13 @@
               <div class="energy-stage" id="ringStage">等待采样</div>
             </div>
           </div>
+        </div>
+
+        <div class="protocol-pill" id="protoBadge">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M9.4 1.5L3.6 8.9h4.1l-1.1 5.6 5.8-7.4H8.3l1.1-5.6z"/>
+          </svg>
+          <span class="protocol-text"><span class="protocol-prefix">当前协议：</span><span class="protocol-name" id="protoName">检测中…</span></span>
         </div>
 
         <div class="metrics-grid">
@@ -2392,6 +2394,7 @@
   var tempArr = [];
   var pwrTimer = null;
   var pwrBusy = false;
+  var lastPwrChg = null;
   var pwrMs = 3000;
   var sampleEpoch = 0;
   var lastSample = "";
@@ -3708,6 +3711,12 @@
 
       updateProtocolBadge();
 
+      var prevPwrChg = lastPwrChg;
+      lastPwrChg = Boolean(isChg);
+      if (S && !_loading && ((prevPwrChg !== null && prevPwrChg !== lastPwrChg) || (prevPwrChg === null && Boolean(S.charging) !== lastPwrChg))) {
+        load();
+      }
+
       // Update Fluid Cloud live cool_down indicator on power tick (read-only)
       if (S && S.daemon && !S.safety) {
         var liveCool = metricNumber(d.cool);
@@ -3745,6 +3754,7 @@
   function stopPower() {
     sampleEpoch++;
     pwrBusy = false;
+    lastPwrChg = null;
     addCls($("telemetry"), "stale");
     $("psrc").textContent = "等待刷新";
     if (pwrTimer) { clearInterval(pwrTimer); pwrTimer = null; }

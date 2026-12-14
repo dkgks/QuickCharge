@@ -2000,11 +2000,11 @@
           <div class="guard-top">
             <div class="guard-title-wrap">
               <span class="guard-name">第三方快充提速</span>
-              <span class="mini-badge ok" id="ufStateBadge" style="display:none"></span>
+              <span class="mini-badge ok" id="ufV" style="display:none"></span>
             </div>
             <div class="guard-right">
               <span class="guard-val val-emerald" id="ufTV">42 ℃</span>
-              <button type="button" class="cos-toggle on emerald" id="ufAutoToggle" role="switch" aria-checked="true" aria-label="第三方快充提速开关"></button>
+              <button type="button" class="cos-toggle on emerald" id="ufAuto" role="switch" aria-checked="true" aria-label="第三方快充提速开关"></button>
             </div>
           </div>
           <div class="guard-sub" id="ufHint">插上第三方快充头自动提速，超 42℃ 自动停止（36–55℃）</div>
@@ -2177,7 +2177,10 @@
               <span class="guard-name">记录运行日志</span>
               <span class="adv-hint">排查问题时开启</span>
             </div>
-            <button type="button" class="cos-toggle emerald" id="logToggle" role="switch" aria-checked="true" aria-label="记录运行日志开关"></button>
+            <div class="rate-seg" role="radiogroup" aria-label="记录运行日志开关">
+              <button type="button" class="rate-btn" id="logClose">关闭</button>
+              <button type="button" class="rate-btn active" id="logDetail">开启</button>
+            </div>
           </div>
         </div>
 
@@ -3226,10 +3229,10 @@
       $("ufTV").textContent = ufAuto ? (ufT + " ℃") : "已关闭";
       $("ufTV").className = "guard-val " + (ufAuto ? "val-emerald" : "val-muted");
     }
-    setToggle("ufAutoToggle", ufAuto);
+    setToggle("ufAuto", ufAuto);
     setSliderDisabled("ufT", !ufAuto);
 
-    var ufBadge = $("ufStateBadge");
+    var ufBadge = $("ufV");
     if (ufOn) {
       ufBadge.className = "mini-badge ok";
       ufBadge.textContent = "提速中 " + (d.uf_ma || 0) + "mA";
@@ -3380,7 +3383,9 @@
 
     // Log Level
     if (d.level !== undefined && d.level !== null) {
-      setToggle("logToggle", Number(d.level) !== 0);
+      var lv = Number(d.level) || 0;
+      $("logClose").className = "rate-btn" + (lv === 0 ? " active" : "");
+      $("logDetail").className = "rate-btn" + (lv !== 0 ? " active" : "");
     }
 
     // Overrides switch (Page 3)
@@ -3846,9 +3851,9 @@
         if (n < 36) n = 36; if (n > 55) n = 55;
         return "ufcs t " + n;
       });
-    bindTap("ufAutoToggle", function () {
+    bindTap("ufAuto", function () {
       var on = !hasCls(this, "on");
-      setToggle("ufAutoToggle", on);
+      setToggle("ufAuto", on);
       setSliderDisabled("ufT", !on);
       apply(on ? "ufcs on" : "ufcs off",
         on ? "第三方快充提速已开启" : "第三方快充提速已关闭");
@@ -3961,11 +3966,14 @@
       apply("unlock off", "充电阶梯限流已还原");
     });
 
-    // Log level toggle
-    bindTap("logToggle", function () {
-      var on = !hasCls(this, "on");
-      setToggle("logToggle", on);
-      apply(on ? "level on" : "level off", on ? "运行日志记录已开启" : "运行日志记录已关闭");
+    // Log level pill buttons
+    bindTap("logClose", function () {
+      if (S && Number(S.level) === 0) { toast("运行日志已处于关闭状态"); return; }
+      apply("level off", "运行日志记录已关闭");
+    });
+    bindTap("logDetail", function () {
+      if (S && Number(S.level) !== 0) { toast("运行日志已是开启状态"); return; }
+      apply("level on", "运行日志记录已开启");
     });
 
     // Maintenance Quick Actions

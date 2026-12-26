@@ -1,20 +1,23 @@
-# Quick Charge v4.0.4 (Shell)
+# Quick Charge v4.0.5 (Shell)
 
-合入上游 `v3.2.88`–`v3.2.89` 的后端稳定性修复，完善高刷刷新率锁定校验与冷却退避机制、活跃刷新率检测与开机早期日志快照计时，同时保留 ColorOS 17 光场液态玻璃 WebUI 与全套安全防护（`versionCode: 4000401`）。
+借鉴上游 `v3.3.73`–`v3.3.76` 的稳健性改进，为守护进程与刷新率控制链路补充外部命令超时保护，并全面加固 WebUI 的心跳停滞检测、读数防覆盖、同功能 FIFO 排队与滑块代次保护，继续保持 ColorOS 17 光场液态玻璃界面与全套安全防护（`versionCode: 4000501`）。
 
 ## 主要变更
 
-- **刷新率锁定与守护增强**：
-  - `sd_hz_readpair()` 改为纯内存解析并去除临时文件落盘，新增 `_sd_hz_matches()` 同时校验 `peak_refresh_rate` 与 `min_refresh_rate`（兼容 `119.99` 浮点四舍五入），`sd_hz_lowpower()` 在读取异常时安全回退保护；
-  - `sd_hz_guard()` 失败 3 次后进入 60 秒退避冷却并同步核验内容帧率策略，亮屏期间每 4 秒补充快速巡检；
-  - `sd_hz_now()` 修复 `dumpsys display` 误抓取支持列表第一个 `fps` 的问题，先裁掉 `supportedModes` 再读取当前活跃 `refreshRate`。
-- **日志与快照计时优化**：
-  - 修复开机早期 `_sd_chg_scan=0` 时快充日志快照可能被误节流的问题，待机态补充每 30 分钟定时心跳，并修复 `-0.0W` 负零显示；
-  - `sd_dump_env()` 在关闭日志时提前返回；降低 `USR1` 重载提示级别并移除 `static` 模式每 60 轮的重复摘要日志。
-- **测试覆盖**：`tests/cool-unit.sh` 新增 `[25]` 组回归断言验证高刷浮点匹配、`dumpsys` 活跃刷新率解析、守护退避冷却与开机早期快照不误跳过。
+- **外部命令超时保护**：
+  - `lib/qc.sh` 新增 `sd_tmo()` 超时封装（兼容 `PATH` 与 `/system/bin/timeout`），为 `cmd display`、`dumpsys display`、`settings` 等系统服务调用统一加上 8 秒超时，避免单个阻塞命令拖慢或卡死守护循环。
+- **WebUI 心跳停滞检测与状态防误报**：
+  - 新增按 `tick` 动态计算阈值的 `hbState()` 检测（`max(45s, tick × 3)`），心跳超时时顶部胶囊、汇总栏与机身温控角标同步提示「心跳停滞」，不再误显「运行正常」或「温控已生效」；
+  - 异常心跳或非法 `mode` 统一显示「状态未知」。
+- **读数保护与交互队列加固**：
+  - `load()` 严格校验退出码与有效 JSON 对象，读取失败或返回空对象 `{}` / 数组时保留上次有效读数并标注「上次有效数据 · 当前状态未知」；
+  - `samplePower()` 遇到非零退出码或瞬时读数失败时保留现有功率/温度曲线，不再瞬间清空；
+  - 同功能设置操作改为 FIFO 顺序队列执行（`_laneQueue` / `cmdLane`），确保连续切换开关时关闭与恢复指令按提交顺序执行且回调仅触发一次；
+  - 滑块引擎引入 `reqSeq` / `doneSeq` 代次保护，防止较早请求完成时提前解除最新滑块操作的防回跳保护。
+- **测试覆盖**：`tests/cool-unit.sh` 新增 `[26]` 组回归断言验证 `sd_tmo` 超时调用、函数桩透传与 WebUI 关键稳健性契约。
 
 ## 发布产物
 
-- `QuickCharge-v4.0.4.zip`：Magisk / KernelSU / APatch 可刷入模块包
+- `QuickCharge-v4.0.5.zip`：Magisk / KernelSU / APatch 可刷入模块包
 - `update.json`：模块在线更新元数据
 - `RELEASE.md`：本版本更新说明
